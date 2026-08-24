@@ -30,7 +30,46 @@
       --red: #ef4444;
       --blue: #3b82f6;
       --purple: #8b5cf6;
-      --radius: 12px
+      --radius: 12px;
+      color-scheme: dark
+    }
+
+    :root[data-theme="light"] {
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --surface2: #f1f4f7;
+      --border: #d9e0e8;
+      --text: #17202e;
+      --muted: #667085;
+      --accent: #059669;
+      --accentDk: #d1fae5;
+      --orange: #d97706;
+      --red: #dc2626;
+      --blue: #2563eb;
+      --purple: #7c3aed;
+      color-scheme: light
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root:not([data-theme]) {
+        --bg: #f6f8fa;
+        --surface: #ffffff;
+        --surface2: #f1f4f7;
+        --border: #d9e0e8;
+        --text: #17202e;
+        --muted: #667085;
+        --accent: #059669;
+        --accentDk: #d1fae5;
+        --orange: #d97706;
+        --red: #dc2626;
+        --blue: #2563eb;
+        --purple: #7c3aed;
+        color-scheme: light
+      }
     }
 
     body {
@@ -231,11 +270,21 @@
     .confirm-btn-danger{background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff}
     .confirm-btn-ok{background:linear-gradient(135deg,var(--accent),#059669);color:#fff}
 
+    /* ═══ THEME + SORT CONTROLS ═══ */
+    .theme-select{height:28px;max-width:82px;padding:0 6px;background:var(--surface2);border:1px solid var(--border);border-radius:7px;color:var(--text);font-size:9px;font-weight:700;cursor:pointer}
+    .sortable-th{cursor:pointer;user-select:none;white-space:nowrap;transition:background 0.15s,color 0.15s}
+    .sortable-th:hover{background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--text)!important}
+    .sort-mark{font-size:8px;margin-left:4px;opacity:0.8}
+    .receipt-import-card{margin-bottom:14px;padding:12px 14px;background:var(--surface2);border:1px dashed var(--border);border-radius:10px}
+    .receipt-import-btn{padding:8px 12px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:10px;font-weight:700;white-space:nowrap}
+    .receipt-import-btn:hover{border-color:var(--accent);color:var(--accent)}
+
     /* ═══ MOBILE RESPONSIVE ═══ */
     @media(max-width:768px){
       .app-nav{padding:0 12px!important}
       .app-nav .nav-tabs{display:none!important}
       .app-nav .link-pill{display:none!important}
+      .theme-select{max-width:58px;width:58px;padding:0 3px;font-size:8px}
       .mobile-nav{display:flex!important}
       body{padding-bottom:70px}
       [style*="grid-template-columns:repeat(4"]{grid-template-columns:repeat(2,1fr)!important}
@@ -254,6 +303,7 @@
       td,th{padding:5px 6px!important}
       .modal-box{padding:16px;width:98%!important;max-width:none!important}
       .link-badge{font-size:8px;padding:2px 5px}
+      .theme-select{max-width:48px;width:48px}
       [style*="grid-template-columns:repeat(auto-fit,minmax(185px"]{grid-template-columns:repeat(2,1fr)!important}
       [style*="display:flex;gap:8px;margin-bottom:20px"]{flex-direction:column}
     }
@@ -361,6 +411,27 @@
     // STATE
     // ═══════════════════════════════════════════════════════════════════════
     let tab = 'dashboard', db = getDB(), filters = { from: '', to: '', person: '', type: 'all' }, budgetExpanded = false;
+
+    // Table sort state: newest dates first by default. Sorting is view-only and never mutates dbCache.
+    let cashflowSort = { in: { key: 'transferDate', dir: 'desc' }, out: { key: 'exchangeDate', dir: 'desc' } };
+    let expenseSort = { key: 'date', dir: 'desc' };
+
+    // Theme is local UI preference only. Auto follows the operating-system/browser theme and is the default.
+    const THEME_KEY = 'farm_cashflow_theme';
+    let themePreference = localStorage.getItem(THEME_KEY) || 'auto';
+    if (!['auto','dark','light'].includes(themePreference)) themePreference = 'auto';
+    function applyTheme(pref = themePreference) {
+      themePreference = ['auto','dark','light'].includes(pref) ? pref : 'auto';
+      if (themePreference === 'auto') document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', themePreference);
+    }
+    function setTheme(pref) {
+      themePreference = ['auto','dark','light'].includes(pref) ? pref : 'auto';
+      localStorage.setItem(THEME_KEY, themePreference);
+      applyTheme(themePreference);
+    }
+    applyTheme(themePreference);
+
     function fmt(n) { return (n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
     function fmtI(n) { return (n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }
     function render() { db = getDB(); document.getElementById('app').innerHTML = nav() + content(); document.getElementById('modal-root').innerHTML = '' }
@@ -368,6 +439,39 @@
     const inputS = 'width:100%;padding:9px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;';
     function fld(l, inp) { return `<div><div style="font-size:10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:5px;">${l}</div>${inp}</div>` }
     function actBtns(editFn,delFn){if(!isAdmin())return'';return`<button class="action-btn" onclick="${editFn}" title="Edit">✏️</button><button class="action-btn" onclick="${delFn}" title="Delete">🗑️</button>`}
+
+    function isBlankSortValue(v){return v===null||v===undefined||v===''}
+    function sortedCopy(rows, getter, dir) {
+      return [...rows].sort((a,b)=>{
+        const av=getter(a), bv=getter(b);
+        const ae=isBlankSortValue(av), be=isBlankSortValue(bv);
+        if(ae&&be)return 0;
+        if(ae)return 1;
+        if(be)return -1;
+        let c=0;
+        if(typeof av==='number'&&typeof bv==='number') c=av-bv;
+        else c=String(av).localeCompare(String(bv),undefined,{numeric:true,sensitivity:'base'});
+        return dir==='asc'?c:-c;
+      });
+    }
+    function setCashflowSort(group,key){
+      const s=cashflowSort[group];
+      if(s.key===key)s.dir=s.dir==='asc'?'desc':'asc';
+      else{s.key=key;s.dir=(key==='transferDate'||key==='exchangeDate')?'desc':'asc'}
+      render();
+    }
+    function setExpenseSort(key){
+      if(expenseSort.key===key)expenseSort.dir=expenseSort.dir==='asc'?'desc':'asc';
+      else{expenseSort.key=key;expenseSort.dir=key==='date'?'desc':'asc'}
+      render();
+    }
+    function sortMark(state,key){return `<span class="sort-mark">${state.key===key?(state.dir==='asc'?'▲':'▼'):'↕'}</span>`}
+    function sortTh(label,scope,key,thS,extra=''){
+      const isExp=scope==='expense';
+      const state=isExp?expenseSort:cashflowSort[scope];
+      const fn=isExp?`setExpenseSort('${key}')`:`setCashflowSort('${scope}','${key}')`;
+      return `<th class="sortable-th" tabindex="0" onclick="${fn}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();${fn}}" style="${thS}${extra}" title="Sort by ${label}">${label}${sortMark(state,key)}</th>`;
+    }
 
     // ═══════════════════════════════════════════════════════════════════════
     // NAV
@@ -382,7 +486,12 @@
       <div><div style="font-size:14px;font-weight:700;">Crops Farming</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;">Cashflow Manager</div></div>
       <div class="link-pill" style="margin-left:10px;padding:4px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;font-size:10px;font-weight:700;color:var(--accent);">🔗 ${linked}/${db.expenses.length}</div>
       <div style="margin-left:6px;padding:4px 8px;background:${isAdmin()?'#065f4630':'#3b82f620'};border:1px solid ${isAdmin()?'var(--accent)':'var(--blue)'};border-radius:6px;font-size:9px;font-weight:700;color:${isAdmin()?'var(--accent)':'var(--blue)'};">${isAdmin()?'👑 Admin':'👁️ Viewer'}</div>
-      <button onclick="doLogout()" style="margin-left:6px;background:none;border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:10px;font-weight:600;color:var(--muted);cursor:pointer;" title="Sign Out">🚪</button>
+      <select class="theme-select" onchange="setTheme(this.value)" title="Theme: Auto follows your device" aria-label="Theme">
+        <option value="auto" ${themePreference==='auto'?'selected':''}>◐ Auto</option>
+        <option value="dark" ${themePreference==='dark'?'selected':''}>☾ Dark</option>
+        <option value="light" ${themePreference==='light'?'selected':''}>☀ Light</option>
+      </select>
+      <button onclick="doLogout()" style="margin-left:0;background:none;border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:10px;font-weight:600;color:var(--muted);cursor:pointer;" title="Sign Out">🚪</button>
     </div>
     <div class="nav-tabs" style="display:flex;gap:3px;">${ts.map(t=>`<button onclick="go('${t.id}')" style="background:${tab===t.id?'var(--accent)':'transparent'};color:${tab===t.id?'#fff':'var(--muted)'};border:none;padding:7px 14px;border-radius:8px;font-size:11px;font-weight:600;display:flex;align-items:center;gap:5px;flex-direction:row;"><span>${t.i}</span><span class="nav-label">${t.l}</span></button>`).join('')}</div>
   </nav>
@@ -415,7 +524,7 @@
       let ca = 0; const segs = ce.map(([c, v]) => { const s = ca; ca += (v / ct) * 360; return { c, v, s, e: ca, col: cC[c] } });
       function pt(cx, cy, r, ang) { const d = (ang - 90) * Math.PI / 180; return { x: cx + r * Math.cos(d), y: cy + r * Math.sin(d) } }
       function ap(cx, cy, r, sa, ea) { const s = pt(cx, cy, r, ea), e = pt(cx, cy, r, sa); return `M ${s.x} ${s.y} A ${r} ${r} 0 ${ea - sa > 180 ? 1 : 0} 0 ${e.x} ${e.y}` }
-      const donut = `<svg viewBox="0 0 200 200" style="width:160px;height:160px;">${segs.map(s => `<path d="${ap(100, 100, 75, s.s, s.e - 0.5)}" fill="none" stroke="${s.col}" stroke-width="22" stroke-linecap="round"/>`).join('')}<text x="100" y="92" text-anchor="middle" fill="#e8eaf0" font-size="16" font-weight="800">${fmtI(ct)}</text><text x="100" y="108" text-anchor="middle" fill="#8b91a0" font-size="9">ZMW</text></svg>`;
+      const donut = `<svg viewBox="0 0 200 200" style="width:160px;height:160px;">${segs.map(s => `<path d="${ap(100, 100, 75, s.s, s.e - 0.5)}" fill="none" stroke="${s.col}" stroke-width="22" stroke-linecap="round"/>`).join('')}<text x="100" y="92" text-anchor="middle" fill="var(--text)" font-size="16" font-weight="800">${fmtI(ct)}</text><text x="100" y="108" text-anchor="middle" fill="var(--muted)" font-size="9">ZMW</text></svg>`;
 
       const pe = Object.entries(a.byPerson).sort((a, b) => b[1] - a[1]);
       const mp = pe.length ? pe[0][1] : 1;
@@ -547,20 +656,27 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
     // ═══════════════════════════════════════════════════════════════════════
     function cashflowView() {
       const rows = db.cashflow;
-      const inRows = rows.filter(r => r.type === 'in');
-      const outRows = rows.filter(r => r.type === 'out');
+      const inBase = rows.filter(r => r.type === 'in');
+      const outBase = rows.filter(r => r.type === 'out');
+      const cfVal = (r, group, key) => {
+        if (key === 'used') return getLinkedTotal(db, r.id);
+        return r[key];
+      };
+      const inRows = sortedCopy(inBase, r => cfVal(r,'in',cashflowSort.in.key), cashflowSort.in.dir);
+      const outRows = sortedCopy(outBase, r => cfVal(r,'out',cashflowSort.out.key), cashflowSort.out.dir);
       const thS = 'padding:10px 12px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
       return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-      <div><div style="font-size:16px;font-weight:800;">Cash Flow Records</div><div style="font-size:11px;color:var(--muted);">${rows.length} transactions (${inRows.length} IN, ${outRows.length} OUT)</div></div>
+      <div><div style="font-size:16px;font-weight:800;">Cash Flow Records</div><div style="font-size:11px;color:var(--muted);">${rows.length} transactions (${inBase.length} IN, ${outBase.length} OUT)</div></div>
       ${isAdmin()?`<button onclick="go('add');setTimeout(()=>togForm('cf'),50)" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:11px;font-weight:700;">+ Add Transaction</button>`:''}
     </div>
     ${inRows.length ? `<div style="margin-bottom:20px;">
-      <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-in">↓ IN</span> Funding Received (AED ${fmt(inRows.reduce((s, r) => s + r.amountAED, 0))})</div>
+      <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-in">↓ IN</span> Funding Received (AED ${fmt(inBase.reduce((s, r) => s + r.amountAED, 0))})</div>
       <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
-        <table style="width:100%;font-size:11px;">
+        <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+        <table style="width:100%;min-width:650px;font-size:11px;">
           <thead><tr style="background:var(--surface2);">
-            <th style="${thS}">SN</th><th style="${thS}">Partner</th><th style="${thS}text-align:right;">Amount (AED)</th><th style="${thS}text-align:center;">Transfer Date</th><th style="${thS}">Notes</th><th style="${thS}text-align:center;">Actions</th>
+            ${sortTh('SN','in','sn',thS)}${sortTh('Partner','in','partner',thS)}${sortTh('Amount (AED)','in','amountAED',thS,'text-align:right;')}${sortTh('Transfer Date','in','transferDate',thS,'text-align:center;')}${sortTh('Notes','in','notes',thS)}<th style="${thS}text-align:center;">Actions</th>
           </tr></thead>
           <tbody>${inRows.map((r, i) => `<tr style="border-bottom:1px solid var(--border);${i % 2 ? 'background:var(--surface2);' : ''}">
             <td style="padding:9px 12px;color:var(--muted);">${r.sn || r.id}</td>
@@ -573,16 +689,17 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
             </td>
           </tr>`).join('')}</tbody>
         </table>
+        </div>
       </div>
     </div>`: ''}
 
     ${outRows.length ? `<div>
-      <div style="font-size:12px;font-weight:700;color:var(--red);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-out">↑ OUT</span> Expenditures (AED ${fmt(outRows.reduce((s, r) => s + r.amountAED, 0))})</div>
+      <div style="font-size:12px;font-weight:700;color:var(--red);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-out">↑ OUT</span> Expenditures (AED ${fmt(outBase.reduce((s, r) => s + r.amountAED, 0))})</div>
       <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
-        <div style="overflow-x:auto;">
-        <table style="width:100%;font-size:11px;">
+        <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
+        <table style="width:100%;min-width:780px;font-size:11px;">
           <thead><tr style="background:var(--surface2);">
-            <th style="${thS}">SN</th><th style="${thS}text-align:right;">AED</th><th style="${thS}text-align:center;">Exch Date</th><th style="${thS}text-align:center;">Rate</th><th style="${thS}text-align:right;">ZMW</th><th style="${thS}text-align:right;">Used</th><th style="${thS}">Notes</th><th style="${thS}text-align:center;">Actions</th>
+            ${sortTh('SN','out','sn',thS)}${sortTh('AED','out','amountAED',thS,'text-align:right;')}${sortTh('Exch Date','out','exchangeDate',thS,'text-align:center;')}${sortTh('Rate','out','exchRate',thS,'text-align:center;')}${sortTh('ZMW','out','zmwEquiv',thS,'text-align:right;')}${sortTh('Used','out','used',thS,'text-align:right;')}${sortTh('Notes','out','notes',thS)}<th style="${thS}text-align:center;">Actions</th>
           </tr></thead>
           <tbody>${outRows.map((r, i) => {
         const used = getLinkedTotal(db, r.id);
@@ -605,25 +722,36 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
     </div>`: ''}
   </div>`}
 
-    // ═══════════════════════════════════════════════════════════════════════
     // EXPENSES TABLE — shows linked cashflow-out
     // ═══════════════════════════════════════════════════════════════════════
     function expensesView() {
-      const rows = db.expenses;
-      const total = rows.reduce((s, r) => s + r.amount, 0);
-      const persons = [...new Set(rows.map(r => r.paidTo))];
+      const baseRows = db.expenses;
+      const rowNo = new Map(baseRows.map((r,i)=>[r.id,i+1]));
+      const expVal = (r,key) => {
+        if(key==='rowNo') return rowNo.get(r.id)||r.id||0;
+        if(key==='linked') {
+          const ids=r.linkedCfIds||(r.linkedCfId?[r.linkedCfId]:[]);
+          if(!ids.length)return '';
+          const c=db.cashflow.find(x=>x.id===ids[0]);
+          return c?(c.sn||c.id):ids[0];
+        }
+        return r[key];
+      };
+      const rows = sortedCopy(baseRows, r=>expVal(r,expenseSort.key), expenseSort.dir);
+      const total = baseRows.reduce((s, r) => s + r.amount, 0);
+      const persons = [...new Set(baseRows.map(r => r.paidTo))];
       const thS = 'padding:10px 14px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
       const pCol = { Arthur: '#3b82f6', Tapison: '#10b981', Saidou: '#f59e0b', Steve: '#8b5cf6' };
       return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-      <div><div style="font-size:16px;font-weight:800;">Expense Records</div><div style="font-size:11px;color:var(--muted);">${rows.length} disbursements · Total: <strong style="color:var(--accent);">K ${fmtI(total)}</strong></div></div>
+      <div><div style="font-size:16px;font-weight:800;">Expense Records</div><div style="font-size:11px;color:var(--muted);">${baseRows.length} disbursements · Total: <strong style="color:var(--accent);">K ${fmtI(total)}</strong></div></div>
       ${isAdmin()?`<button onclick="tab='add';render();setTimeout(()=>togForm('exp'),50)" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:11px;font-weight:700;">+ Add Expense</button>`:''}
     </div>
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
       <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
       <table style="width:100%;min-width:700px;font-size:11px;">
         <thead><tr style="background:var(--surface2);">
-          <th style="${thS}">#</th><th style="${thS}">Date</th><th style="${thS}text-align:right;">Amount (ZMW)</th><th style="${thS}">Paid To</th><th style="${thS}white-space:nowrap;">Purpose</th><th style="${thS}">Linked CF</th><th style="${thS}text-align:center;">Actions</th>
+          ${sortTh('#','expense','rowNo',thS)}${sortTh('Date','expense','date',thS)}${sortTh('Amount (ZMW)','expense','amount',thS,'text-align:right;')}${sortTh('Paid To','expense','paidTo',thS)}${sortTh('Purpose','expense','purpose',thS,'white-space:nowrap;')}${sortTh('Linked CF','expense','linked',thS)}<th style="${thS}text-align:center;">Actions</th>
         </tr></thead>
         <tbody>${rows.map((r, i) => {
         const cfIds = r.linkedCfIds || (r.linkedCfId ? [r.linkedCfId] : []);
@@ -643,7 +771,7 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
         }
 
         return `<tr style="border-bottom:1px solid var(--border);${i % 2 ? 'background:var(--surface2);' : ''}">
-          <td style="padding:9px 14px;color:var(--muted);">${i + 1}</td>
+          <td style="padding:9px 14px;color:var(--muted);">${rowNo.get(r.id)||i+1}</td>
           <td style="padding:9px 14px;">${r.date}</td>
           <td style="padding:9px 14px;text-align:right;font-weight:800;color:var(--accent);font-size:12px;">K ${fmtI(r.amount)}</td>
           <td style="padding:9px 14px;"><div style="display:flex;align-items:center;gap:7px;"><div style="width:26px;height:26px;background:${pCol[r.paidTo] || '#6b7280'};border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;">${(r.paidTo || '?')[0]}</div><span style="font-weight:600;">${r.paidTo}</span></div></td>
@@ -653,14 +781,13 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
             ${actBtns(`editExp(${r.id})`,`delRec('expenses',${r.id})`)}
           </td>
         </tr>`}).join('')}
-        <tr style="background:var(--bg);"><td colspan="2" style="padding:11px 14px;font-weight:800;">TOTAL</td><td style="padding:11px 14px;text-align:right;font-weight:900;color:var(--orange);font-size:13px;">K ${fmtI(total)}</td><td colspan="4" style="padding:11px 14px;color:var(--muted);font-size:10px;">${rows.length} payments · ${persons.length} recipients</td></tr>
+        <tr style="background:var(--bg);"><td colspan="2" style="padding:11px 14px;font-weight:800;">TOTAL</td><td style="padding:11px 14px;text-align:right;font-weight:900;color:var(--orange);font-size:13px;">K ${fmtI(total)}</td><td colspan="4" style="padding:11px 14px;color:var(--muted);font-size:10px;">${baseRows.length} payments · ${persons.length} recipients</td></tr>
         </tbody>
       </table>
       </div>
     </div>
   </div>`}
 
-    // ═══════════════════════════════════════════════════════════════════════
     // ADD RECORD FORM — with linking
     // ═══════════════════════════════════════════════════════════════════════
     function getCfOutOptions(excludeId) {
@@ -694,6 +821,14 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
         <button onclick="saveCFIn()" style="margin-top:18px;width:100%;padding:13px;background:linear-gradient(135deg,var(--accent),#059669);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;">💰 Save Funding Record</button>
       </div>
       <div id="cf-out-fields">
+        <div class="receipt-import-card">
+          <input id="receipt-file" type="file" accept="application/pdf,image/*" style="display:none;" onchange="handleReceiptUpload(event)"/>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div><div style="font-size:11px;font-weight:800;">📄 Import transfer receipt</div><div style="font-size:9px;color:var(--muted);margin-top:2px;">Reads PDF or image receipts, extracts CF-OUT values, then lets you review before saving.</div></div>
+            <button type="button" class="receipt-import-btn" onclick="document.getElementById('receipt-file').click()">Choose Receipt</button>
+          </div>
+          <div id="receipt-import-status"></div>
+        </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
           ${fld('Amount (AED)', `<input id="cf-amount-out" type="number" step="0.01" placeholder="0.00" style="${inputS}"/>`)}
           ${fld('Exchange Date', `<input id="cf-edate" type="date" style="${inputS}"/>`)}
@@ -821,6 +956,172 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
         warn.innerHTML = `<div style="margin-top:10px;padding:8px 12px;background:#065f4630;border:1px solid var(--accent);border-radius:8px;font-size:10px;color:var(--accent);">✓ Within budget. K ${fmtI(remaining - amount)} will remain after this expense.</div>`;
         warn.style.display = 'block';
       }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // RECEIPT IMPORT — local browser extraction; review required before save
+    // ═══════════════════════════════════════════════════════════════════════
+    let _receiptParsed = null;
+    const _scriptPromises = {};
+
+    function receiptEsc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+    function receiptMoney(v){if(v===null||v===undefined||v==='')return null;const n=parseFloat(String(v).replace(/,/g,'').replace(/[^0-9.-]/g,''));return Number.isFinite(n)?n:null}
+    function receiptMatch(text,re,group=1){const m=text.match(re);return m?String(m[group]||'').trim():''}
+    function receiptDateISO(v){
+      if(!v)return'';
+      const s=String(v).trim();
+      const iso=s.match(/(20\d{2})-(\d{2})-(\d{2})/);if(iso)return`${iso[1]}-${iso[2]}-${iso[3]}`;
+      const dmy=s.match(/(\d{1,2})\s+([A-Za-z]{3,9}),?\s+(20\d{2})/);
+      if(dmy){const mons={jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12'};const mm=mons[dmy[2].slice(0,3).toLowerCase()];if(mm)return`${dmy[3]}-${mm}-${String(dmy[1]).padStart(2,'0')}`}
+      return'';
+    }
+    function normalizeReceiptText(raw){return String(raw||'').replace(/\u00a0/g,' ').replace(/[ \t]+/g,' ').replace(/\r/g,'\n').replace(/\n{3,}/g,'\n\n').trim()}
+    function loadReceiptScript(src,test){
+      if(test())return Promise.resolve();
+      if(_scriptPromises[src])return _scriptPromises[src];
+      _scriptPromises[src]=new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.async=true;s.onload=()=>test()?resolve():reject(new Error('Library loaded but unavailable'));s.onerror=()=>reject(new Error('Could not load receipt reader library'));document.head.appendChild(s)});
+      return _scriptPromises[src];
+    }
+    function receiptStatus(html){const el=document.getElementById('receipt-import-status');if(el)el.innerHTML=html}
+
+    async function ensurePdfJs(){
+      await loadReceiptScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',()=>!!window.pdfjsLib);
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+    async function ensureTesseract(){await loadReceiptScript('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js',()=>!!window.Tesseract)}
+
+    async function extractPdfReceiptText(file){
+      await ensurePdfJs();
+      const data=new Uint8Array(await file.arrayBuffer());
+      const pdf=await window.pdfjsLib.getDocument({data}).promise;
+      let text='';
+      const maxPages=Math.min(pdf.numPages,6);
+      for(let p=1;p<=maxPages;p++){
+        receiptStatus(`<div style="margin-top:9px;font-size:9px;color:var(--muted);">Reading PDF page ${p} of ${maxPages}…</div>`);
+        const page=await pdf.getPage(p);const tc=await page.getTextContent();
+        text+=`\n--- PAGE ${p} ---\n`+tc.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join(' ');
+      }
+      // Scanned PDFs often have almost no text layer. OCR only then, so normal imports remain fast.
+      if(normalizeReceiptText(text).replace(/--- PAGE \d+ ---/g,'').trim().length<80){
+        await ensureTesseract();text='';
+        for(let p=1;p<=Math.min(pdf.numPages,3);p++){
+          receiptStatus(`<div style="margin-top:9px;font-size:9px;color:var(--orange);">OCR scanning PDF page ${p}… this may take a moment.</div>`);
+          const page=await pdf.getPage(p);const vp=page.getViewport({scale:1.6});const canvas=document.createElement('canvas');canvas.width=vp.width;canvas.height=vp.height;
+          await page.render({canvasContext:canvas.getContext('2d'),viewport:vp}).promise;
+          const result=await window.Tesseract.recognize(canvas,'eng',{logger:m=>{if(m.status==='recognizing text')receiptStatus(`<div style="margin-top:9px;font-size:9px;color:var(--orange);">OCR page ${p}: ${Math.round((m.progress||0)*100)}%</div>`)}});
+          text+=`\n--- PAGE ${p} OCR ---\n${result.data.text||''}`;
+        }
+      }
+      return text;
+    }
+    async function extractImageReceiptText(file){
+      await ensureTesseract();
+      const result=await window.Tesseract.recognize(file,'eng',{logger:m=>{if(m.status==='recognizing text')receiptStatus(`<div style="margin-top:9px;font-size:9px;color:var(--orange);">Reading image: ${Math.round((m.progress||0)*100)}%</div>`)}});
+      return result.data.text||'';
+    }
+
+    function parseReceiptText(raw){
+      const text=normalizeReceiptText(raw);const flat=text.replace(/\n/g,' ');
+      const isTaptap=/taptap\s*send/i.test(flat);const isRemitly=/remitly/i.test(flat);
+      const p={provider:isTaptap?'Taptap Send':isRemitly?'Remitly':'Other',recipient:'',amountSent:null,fee:null,vat:null,totalCharged:null,rate:null,zmw:null,date:'',reference:'',method:'',delivery:''};
+
+      if(isTaptap){
+        p.recipient=receiptMatch(flat,/Recipient Name\s+(.+?)(?=\s+Recipient Phone Number)/i);
+        p.amountSent=receiptMoney(receiptMatch(flat,/Transfer Amount\s+(?:AED\s*)?([0-9,.]+)/i));
+        p.fee=receiptMoney(receiptMatch(flat,/Transfer Fee\s+(?:AED\s*)?([0-9,.]+)/i));
+        p.totalCharged=receiptMoney(receiptMatch(flat,/Total Charged\s+(?:AED\s*)?([0-9,.]+)/i));
+        p.rate=receiptMoney(receiptMatch(flat,/Exchange Rate\s+(?:AED\s*)?1\s*=\s*(?:ZMW\s*)?([0-9,.]+)/i));
+        p.zmw=receiptMoney(receiptMatch(flat,/Total to Recipient\s+(?:ZMW|ZK)\s*([0-9,.]+)/i));
+        p.date=receiptDateISO(receiptMatch(flat,/Transfer Date\s+([^\n]+?)(?=\s+Date Available|\s+Transaction ID)/i)||receiptMatch(flat,/(20\d{2}-\d{2}-\d{2})/));
+        p.reference=receiptMatch(flat,/Transaction ID\s+([A-Z0-9-]+)/i);
+      } else if(isRemitly){
+        p.recipient=receiptMatch(flat,/Recipient\s+(?:[A-Z]{1,3}\s+)?([A-Za-z][A-Za-z .'-]+?)(?=\s+\+?\d[\d ]{6,}\s+Payment Details)/i);
+        p.fee=receiptMoney(receiptMatch(flat,/Fee\s+([0-9,.]+)\s*AED/i));
+        p.vat=receiptMoney(receiptMatch(flat,/VAT\s+([0-9,.]+)\s*AED/i));
+        p.totalCharged=receiptMoney(receiptMatch(flat,/Total Amount Charged(?:\s*\(inclusive of\s*VAT\))?[\s\S]{0,90}?(?:AED\s*(?:د\.إ\s*)?)?([0-9,.]+)/i));
+        p.zmw=receiptMoney(receiptMatch(flat,/Total to Recipient[\s\S]{0,80}?(?:ZK|ZMW)\s*([0-9,.]+)/i));
+        p.rate=receiptMoney(receiptMatch(flat,/1\s*AED\s*=\s*([0-9,.]+)\s*ZMW/i));
+        p.amountSent=receiptMoney(receiptMatch(flat,/Amount Sent[\s\S]{0,700}?([0-9,.]+)\s*AED/i));
+        p.date=receiptDateISO(receiptMatch(flat,/Submitted\s+(\d{1,2}\s+[A-Za-z]{3,9},?\s+20\d{2})/i));
+        p.reference=receiptMatch(flat,/Reference No\.?\s+([A-Z0-9 ]+?)(?=\s+Delivery)/i).replace(/\s+/g,' ').trim();
+        p.method=receiptMatch(flat,/Payment Method\s+(.+?)(?=\s+Amount Sent|\s+Fee|$)/i);
+        p.delivery=receiptMatch(flat,/Bank\s+(.+?)(?=\s+Currency)/i);
+      } else {
+        p.recipient=receiptMatch(flat,/(?:Recipient Name|Recipient)\s+(.+?)(?=\s+(?:Recipient Phone|Payment Details|Transfer Amount|Amount Sent|Currency))/i);
+        p.amountSent=receiptMoney(receiptMatch(flat,/(?:Transfer Amount|Amount Sent)\s+(?:AED\s*)?([0-9,.]+)/i));
+        p.fee=receiptMoney(receiptMatch(flat,/(?:Transfer Fee|Fee)\s+(?:AED\s*)?([0-9,.]+)/i));
+        p.totalCharged=receiptMoney(receiptMatch(flat,/(?:Total Charged|Total Amount Charged)[\s\S]{0,60}?(?:AED\s*)?([0-9,.]+)/i));
+        p.rate=receiptMoney(receiptMatch(flat,/(?:AED\s*)?1\s*=\s*(?:ZMW\s*)?([0-9,.]+)/i)||receiptMatch(flat,/1\s*AED\s*=\s*([0-9,.]+)\s*ZMW/i));
+        p.zmw=receiptMoney(receiptMatch(flat,/Total to Recipient\s+(?:ZMW|ZK)\s*([0-9,.]+)/i));
+        p.date=receiptDateISO(receiptMatch(flat,/(?:Transfer Date|Submitted|Date)\s+((?:20\d{2}-\d{2}-\d{2})|(?:\d{1,2}\s+[A-Za-z]{3,9},?\s+20\d{2}))/i));
+        p.reference=receiptMatch(flat,/(?:Transaction ID|Reference No\.?|Reference)\s+([A-Z0-9 -]+)/i);
+      }
+
+      // Clean stray receipt initials (some PDFs place the avatar initials beside the recipient name).
+      if(p.recipient)p.recipient=p.recipient.replace(/\s+[A-Z]{1,3}$/,'').replace(/\s{2,}/g,' ').trim();
+
+      // Safe derivations only when the receipt itself supplied both rate and recipient amount.
+      if(!p.amountSent&&p.zmw&&p.rate)p.amountSent=Math.round((p.zmw/p.rate)*100)/100;
+      if(!p.totalCharged&&p.amountSent!=null)p.totalCharged=Math.round((p.amountSent+(p.fee||0)+(p.vat||0))*100)/100;
+      const core=[p.amountSent,p.totalCharged,p.rate,p.zmw,p.date,p.recipient].filter(v=>v!==null&&v!==undefined&&v!=='').length;
+      p.detected=core;
+      p.raw=text;
+      return p;
+    }
+
+    function receiptDuplicate(p){
+      if(!p.reference)return null;const key=p.reference.replace(/\s+/g,'').toLowerCase();
+      return db.cashflow.find(r=>String(r.notes||'').replace(/\s+/g,'').toLowerCase().includes(key))||null;
+    }
+    function renderReceiptPreview(p){
+      _receiptParsed=p;const dup=receiptDuplicate(p);const hasCore=(p.totalCharged||p.amountSent)&&p.zmw&&p.rate;
+      const feeTotal=(p.fee||0)+(p.vat||0);
+      const basis=(p.totalCharged!=null&&p.amountSent!=null&&Math.abs(p.totalCharged-p.amountSent)>0.001)
+        ? `<div style="margin-top:9px;">${fld('AED cashflow basis',`<select id="receipt-aed-basis" style="${inputS}"><option value="charged">Total charged — AED ${fmt(p.totalCharged)}</option><option value="sent">Transfer amount — AED ${fmt(p.amountSent)}</option></select>`)}</div>`:'';
+      receiptStatus(`<div style="margin-top:10px;padding:12px;background:var(--surface);border:1px solid ${dup?'var(--red)':'var(--border)'};border-radius:9px;">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;"><div><div style="font-size:10px;font-weight:800;">${receiptEsc(p.provider)} receipt detected</div><div style="font-size:9px;color:var(--muted);">${p.detected}/6 core fields detected · Review before applying</div></div><span style="font-size:16px;">${hasCore?'✅':'⚠️'}</span></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin-top:9px;font-size:9px;">
+          <div style="color:var(--muted);">Recipient</div><div style="font-weight:700;">${receiptEsc(p.recipient||'Not found')}</div>
+          <div style="color:var(--muted);">Transfer amount</div><div>AED ${p.amountSent!=null?fmt(p.amountSent):'—'}</div>
+          <div style="color:var(--muted);">Fee / VAT</div><div>AED ${fmt(feeTotal)}</div>
+          <div style="color:var(--muted);">Total charged</div><div style="font-weight:700;">AED ${p.totalCharged!=null?fmt(p.totalCharged):'—'}</div>
+          <div style="color:var(--muted);">Exchange rate</div><div>${p.rate!=null?fmt(p.rate):'—'} ZMW/AED</div>
+          <div style="color:var(--muted);">Recipient receives</div><div style="font-weight:700;">K ${p.zmw!=null?fmtI(p.zmw):'—'}</div>
+          <div style="color:var(--muted);">Date</div><div>${receiptEsc(p.date||'Not found')}</div>
+          <div style="color:var(--muted);">Reference</div><div>${receiptEsc(p.reference||'Not found')}</div>
+        </div>
+        ${basis}
+        ${dup?`<div class="warn-box">⚠️ Possible duplicate: this reference already appears in Cash Flow #${receiptEsc(dup.sn||dup.id)}.</div>`:''}
+        <div style="margin-top:9px;font-size:9px;color:var(--muted);">The receipt does not state the farm expense purpose/category. Add or edit those before saving, especially when “Also add to Expenses” is enabled.</div>
+        <button type="button" onclick="applyReceiptToCashflow()" ${dup?'disabled':''} style="margin-top:10px;width:100%;padding:9px;background:${dup?'var(--border)':'var(--accent)'};color:#fff;border:none;border-radius:7px;font-size:10px;font-weight:800;${dup?'cursor:not-allowed;opacity:.7;':''}">${dup?'Duplicate reference detected':'Apply to Cashflow-OUT'}</button>
+      </div>`);
+    }
+    function applyReceiptToCashflow(){
+      const p=_receiptParsed;if(!p)return;
+      const basis=document.getElementById('receipt-aed-basis');const amount=(basis&&basis.value==='sent')?p.amountSent:(p.totalCharged??p.amountSent);
+      if(amount!=null)document.getElementById('cf-amount-out').value=amount.toFixed(2);
+      if(p.date)document.getElementById('cf-edate').value=p.date;
+      if(p.rate!=null)document.getElementById('cf-rate').value=p.rate;
+      if(p.zmw!=null)document.getElementById('cf-zmw').value=p.zmw;
+      if(p.recipient)document.getElementById('cf-paidto').value=p.recipient;
+      const notes=document.getElementById('cf-notes-out');const bits=[`${p.provider} receipt`];if(p.reference)bits.push(`Ref ${p.reference}`);if(p.amountSent!=null&&p.totalCharged!=null&&Math.abs(p.amountSent-p.totalCharged)>0.001)bits.push(`Sent AED ${fmt(p.amountSent)}; charged AED ${fmt(p.totalCharged)}`);const meta=bits.join(' · ');
+      if(notes&&!String(notes.value||'').includes(meta))notes.value=notes.value?`${notes.value} | ${meta}`:meta;
+      receiptStatus(`<div style="margin-top:9px;padding:8px 10px;background:#065f4630;border:1px solid var(--accent);border-radius:8px;font-size:9px;color:var(--accent);">✓ Receipt values applied. Review Amount, Date, Rate, ZMW, Paid To, purpose and category, then use the existing Save Expense Record button.</div>`);
+    }
+    async function handleReceiptUpload(event){
+      const file=event.target.files&&event.target.files[0];if(!file)return;
+      if(file.size>15*1024*1024){receiptStatus('<div class="warn-box">Receipt is larger than 15 MB. Please use a smaller PDF/image.</div>');event.target.value='';return}
+      _receiptParsed=null;receiptStatus(`<div style="margin-top:9px;font-size:9px;color:var(--muted);">Reading ${receiptEsc(file.name)}…</div>`);
+      try{
+        let raw='';
+        if(file.type==='application/pdf'||/\.pdf$/i.test(file.name))raw=await extractPdfReceiptText(file);
+        else if(file.type.startsWith('image/'))raw=await extractImageReceiptText(file);
+        else throw new Error('Use a PDF or image receipt.');
+        const parsed=parseReceiptText(raw);
+        if(!parsed.amountSent&&!parsed.totalCharged&&!parsed.zmw&&!parsed.rate)throw new Error('I could not find transfer amounts/rate in this receipt. You can enter it manually or try a clearer PDF/image.');
+        renderReceiptPreview(parsed);
+      }catch(e){console.error('Receipt import failed',e);receiptStatus(`<div class="warn-box">Receipt import failed: ${receiptEsc(e.message||'Unknown error')}</div>`)}
+      finally{event.target.value=''}
     }
 
     // ═══════════════════════════════════════════════════════════════════════
