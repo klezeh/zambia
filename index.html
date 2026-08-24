@@ -393,7 +393,7 @@
       const dateMap = {}; let cum = 0; sorted.forEach(r => { cum += r.amount; dateMap[r.date] = cum });
       const rates = cf.filter(r => r.exchRate > 0).map(r => r.exchRate);
       const avgRate = rates.length ? rates.reduce((s, r) => s + r, 0) / rates.length : 0;
-      const cats = { 'Land Lease': 0, 'Legal/Lawyer': 0, 'Labor': 0, 'Equipment/Machinery': 0, 'Seeds': 0, 'Fertilizers/Manure': 0, 'Tools': 0, 'Shelter': 0, 'Survey/Measurement': 0, 'Transportation': 0, 'Talk Time': 0, 'Other': 0 };
+      const cats = Object.fromEntries([...BASE_CATEGORIES, 'Other'].map(c => [c, 0]));
       exp.forEach(r => { const cat=r.category||''; if(cat&&cats.hasOwnProperty(cat)){cats[cat]+=r.amount}else if(cat){cats[cat]=(cats[cat]||0)+r.amount}else{const n=(r.purpose||'').toLowerCase();if(n.includes('land')||n.includes('lease')||n.includes('tapi'))cats['Land Lease']+=r.amount;else if(n.includes('lawyer')||n.includes('retainer')||n.includes('agreement')||n.includes('legal'))cats['Legal/Lawyer']+=r.amount;else if(n.includes('equip')||n.includes('machine')||n.includes('tractor')||n.includes('bulldozer'))cats['Equipment/Machinery']+=r.amount;else if(n.includes('seed')||n.includes('plant'))cats['Seeds']+=r.amount;else if(n.includes('fertil')||n.includes('manure')||n.includes('compost'))cats['Fertilizers/Manure']+=r.amount;else if(n.includes('tool')||n.includes('hoe')||n.includes('spade')||n.includes('cutlass'))cats['Tools']+=r.amount;else if(n.includes('shelter')||n.includes('shed')||n.includes('store')||n.includes('build'))cats['Shelter']+=r.amount;else if(n.includes('labour')||n.includes('labor')||n.includes('clearing')||n.includes('mobilize')||n.includes('worker')||n.includes('steve'))cats['Labor']+=r.amount;else if(n.includes('measuring')||n.includes('survey')||n.includes('measure'))cats['Survey/Measurement']+=r.amount;else if(n.includes('transport')||n.includes('fuel')||n.includes('travel')||n.includes('bus')||n.includes('taxi'))cats['Transportation']+=r.amount;else if(n.includes('airtime')||n.includes('talk')||n.includes('call')||n.includes('phone')||n.includes('recharge'))cats['Talk Time']+=r.amount;else cats['Other']+=r.amount} });
 
       // Linkage analytics
@@ -411,6 +411,37 @@
     // STATE
     // ═══════════════════════════════════════════════════════════════════════
     let tab = 'dashboard', db = getDB(), filters = { from: '', to: '', person: '', type: 'all' }, budgetExpanded = false;
+
+    // Category catalog. Fixed categories always stay in the main dropdown.
+    // A custom category is promoted automatically once it has been used on 2+ expense records.
+    const BASE_CATEGORIES = Object.freeze([
+      'Land Lease','Land Clearing','Legal/Lawyer','Labor','Equipment/Machinery','Seeds',
+      'Fertilizers/Manure','Tools','Shelter','Survey/Measurement','Transportation','Talk Time'
+    ]);
+    function categoryKey(v){return String(v||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()}
+    function categoryHtmlEsc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+    function promotedCategories(){
+      const baseKeys=new Set(BASE_CATEGORIES.map(categoryKey));
+      const counts=new Map(), labels=new Map();
+      db.expenses.forEach(r=>{
+        const label=String(r.category||'').trim().replace(/\s+/g,' ');
+        if(!label)return;
+        const key=categoryKey(label);
+        if(baseKeys.has(key))return;
+        counts.set(key,(counts.get(key)||0)+1);
+        if(!labels.has(key))labels.set(key,label);
+      });
+      return [...counts.entries()]
+        .filter(([,count])=>count>=2)
+        .map(([key])=>labels.get(key))
+        .sort((a,b)=>a.localeCompare(b,undefined,{sensitivity:'base'}));
+    }
+    function mainCategories(){return [...BASE_CATEGORIES,...promotedCategories()]}
+    function isMainCategory(v){const key=categoryKey(v);return !!key&&mainCategories().some(c=>categoryKey(c)===key)}
+    function categoryOptions(selected=''){
+      const selectedKey=categoryKey(selected);
+      return mainCategories().map(c=>`<option value="${categoryHtmlEsc(c)}" ${categoryKey(c)===selectedKey?'selected':''}>${categoryHtmlEsc(c)}</option>`).join('');
+    }
 
     // Table sort state: newest dates first by default. Sorting is view-only and never mutates dbCache.
     let cashflowSort = { in: { key: 'transferDate', dir: 'desc' }, out: { key: 'exchangeDate', dir: 'desc' } };
@@ -516,7 +547,7 @@
     function dashboard() {
       const a = analytics(db);
       const util = a.totalIn > 0 ? ((a.totalOut / a.totalIn) * 100).toFixed(1) : 0;
-      const cC = { 'Land Lease': '#10b981', 'Legal/Lawyer': '#3b82f6', 'Labor': '#f59e0b', 'Equipment/Machinery': '#ef4444', 'Seeds': '#22c55e', 'Fertilizers/Manure': '#a855f7', 'Tools': '#f97316', 'Shelter': '#06b6d4', 'Survey/Measurement': '#8b5cf6', 'Transportation': '#0ea5e9', 'Talk Time': '#ec4899', 'Other': '#6b7280' };
+      const cC = { 'Land Lease': '#10b981', 'Land Clearing': '#14b8a6', 'Legal/Lawyer': '#3b82f6', 'Labor': '#f59e0b', 'Equipment/Machinery': '#ef4444', 'Seeds': '#22c55e', 'Fertilizers/Manure': '#a855f7', 'Tools': '#f97316', 'Shelter': '#06b6d4', 'Survey/Measurement': '#8b5cf6', 'Transportation': '#0ea5e9', 'Talk Time': '#ec4899', 'Other': '#6b7280' };
       const extraColors=['#14b8a6','#eab308','#84cc16','#f43f5e','#a3e635'];
       const ce = Object.entries(a.cats).filter(([, v]) => v > 0).sort((a,b)=>b[1]-a[1]);
       ce.forEach(([c],i)=>{if(!cC[c])cC[c]=extraColors[i%extraColors.length]});
@@ -843,19 +874,9 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
         </div>
         <div id="cf-cat-wrap" style="margin-top:14px;">${fld('Category', `<select id="cf-cat" onchange="if(this.value==='__custom'){document.getElementById('cf-cat-custom').style.display='block'}else{document.getElementById('cf-cat-custom').style.display='none'}" style="${inputS}">
           <option value="">— Select category —</option>
-          <option value="Land Lease">Land Lease</option>
-          <option value="Legal/Lawyer">Legal/Lawyer</option>
-          <option value="Labor">Labor</option>
-          <option value="Equipment/Machinery">Equipment/Machinery</option>
-          <option value="Seeds">Seeds</option>
-          <option value="Fertilizers/Manure">Fertilizers/Manure</option>
-          <option value="Tools">Tools</option>
-          <option value="Shelter">Shelter</option>
-          <option value="Survey/Measurement">Survey/Measurement</option>
-          <option value="Transportation">Transportation</option>
-          <option value="Talk Time">Talk Time</option>
+          ${categoryOptions()}
           <option value="__custom">✏️ Type custom...</option>
-        </select><input id="cf-cat-custom" placeholder="Enter custom category" style="${inputS}display:none;margin-top:6px;"/>`)}</div>
+        </select><input id="cf-cat-custom" placeholder="Enter custom category" style="${inputS}display:none;margin-top:6px;"/><div style="font-size:8px;color:var(--muted);margin-top:5px;">Custom categories used twice are added automatically to the main list.</div>`)}</div>
         <button onclick="saveCFOut()" style="margin-top:18px;width:100%;padding:13px;background:linear-gradient(135deg,#ef4444,#dc2626);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;">📤 Save Expense Record</button>
       </div>
     </div>
@@ -870,19 +891,9 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
       <div style="margin-top:14px;">${fld('Purpose', `<input id="exp-purpose" placeholder="What is this for?" style="${inputS}"/>`)}</div>
       <div style="margin-top:14px;">${fld('Category', `<div style="display:flex;gap:8px;"><select id="exp-cat" onchange="if(this.value==='__custom'){document.getElementById('exp-cat-custom').style.display='block'}else{document.getElementById('exp-cat-custom').style.display='none'}" style="${inputS}flex:1;">
           <option value="">— Select category —</option>
-          <option value="Land Lease">Land Lease</option>
-          <option value="Legal/Lawyer">Legal/Lawyer</option>
-          <option value="Labor">Labor</option>
-          <option value="Equipment/Machinery">Equipment/Machinery</option>
-          <option value="Seeds">Seeds</option>
-          <option value="Fertilizers/Manure">Fertilizers/Manure</option>
-          <option value="Tools">Tools</option>
-          <option value="Shelter">Shelter</option>
-          <option value="Survey/Measurement">Survey/Measurement</option>
-          <option value="Transportation">Transportation</option>
-          <option value="Talk Time">Talk Time</option>
+          ${categoryOptions()}
           <option value="__custom">✏️ Type custom...</option>
-        </select></div><input id="exp-cat-custom" placeholder="Enter custom category" style="${inputS}display:none;margin-top:6px;"/>`)}</div>
+        </select></div><input id="exp-cat-custom" placeholder="Enter custom category" style="${inputS}display:none;margin-top:6px;"/><div style="font-size:8px;color:var(--muted);margin-top:5px;">Custom categories used twice are added automatically to the main list.</div>`)}</div>
       <div style="margin-top:14px;">
         ${fld('Link to Cashflow-OUT', `<select id="exp-link" onchange="checkExpBudget()" style="${inputS}">
           <option value="">— No link (unlinked expense) —</option>
@@ -1252,19 +1263,9 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
       <div style="margin-top:14px;">${fld('Purpose', `<input id="ee-purpose" value="${r.purpose || ''}" style="${inputS}"/>`)}</div>
       <div style="margin-top:14px;">${fld('Category', `<select id="ee-cat" onchange="if(this.value==='__custom'){document.getElementById('ee-cat-custom').style.display='block'}else{document.getElementById('ee-cat-custom').style.display='none'}" style="${inputS}">
           <option value="">— Select category —</option>
-          <option value="Land Lease" ${r.category==='Land Lease'?'selected':''}>Land Lease</option>
-          <option value="Legal/Lawyer" ${r.category==='Legal/Lawyer'?'selected':''}>Legal/Lawyer</option>
-          <option value="Labor" ${r.category==='Labor'?'selected':''}>Labor</option>
-          <option value="Equipment/Machinery" ${r.category==='Equipment/Machinery'?'selected':''}>Equipment/Machinery</option>
-          <option value="Seeds" ${r.category==='Seeds'?'selected':''}>Seeds</option>
-          <option value="Fertilizers/Manure" ${r.category==='Fertilizers/Manure'?'selected':''}>Fertilizers/Manure</option>
-          <option value="Tools" ${r.category==='Tools'?'selected':''}>Tools</option>
-          <option value="Shelter" ${r.category==='Shelter'?'selected':''}>Shelter</option>
-          <option value="Survey/Measurement" ${r.category==='Survey/Measurement'?'selected':''}>Survey/Measurement</option>
-          <option value="Transportation" ${r.category==='Transportation'?'selected':''}>Transportation</option>
-          <option value="Talk Time" ${r.category==='Talk Time'?'selected':''}>Talk Time</option>
-          <option value="__custom" ${r.category&&!['Land Lease','Legal/Lawyer','Labor','Equipment/Machinery','Seeds','Fertilizers/Manure','Tools','Shelter','Survey/Measurement','Transportation','Talk Time',''].includes(r.category)?'selected':''}>✏️ Type custom...</option>
-        </select><input id="ee-cat-custom" value="${r.category&&!['Land Lease','Legal/Lawyer','Labor','Equipment/Machinery','Seeds','Fertilizers/Manure','Tools','Shelter','Survey/Measurement','Transportation','Talk Time',''].includes(r.category)?r.category:''}" placeholder="Enter custom category" style="${inputS}display:${r.category&&!['Land Lease','Legal/Lawyer','Labor','Equipment/Machinery','Seeds','Fertilizers/Manure','Tools','Shelter','Survey/Measurement','Transportation','Talk Time',''].includes(r.category)?'block':'none'};margin-top:6px;"/>`)}</div>
+          ${categoryOptions(r.category)}
+          <option value="__custom" ${r.category&&!isMainCategory(r.category)?'selected':''}>✏️ Type custom...</option>
+        </select><input id="ee-cat-custom" value="${r.category&&!isMainCategory(r.category)?categoryHtmlEsc(r.category):''}" placeholder="Enter custom category" style="${inputS}display:${r.category&&!isMainCategory(r.category)?'block':'none'};margin-top:6px;"/>`)}</div>
       <div style="margin-top:14px;">
         ${fld('Link to Cashflow-OUT', `<select id="ee-link" onchange="checkEditExpBudget()" style="${inputS}">
           <option value="">— Unlinked —</option>
