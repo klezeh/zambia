@@ -5,8 +5,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Crops Farming Cashflow — Dashboard</title>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
-<script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
   <style>
     *,
@@ -446,6 +447,62 @@
     // Table sort state: newest dates first by default. Sorting is view-only and never mutates dbCache.
     let cashflowSort = { in: { key: 'transferDate', dir: 'desc' }, out: { key: 'exchangeDate', dir: 'desc' } };
     let expenseSort = { key: 'date', dir: 'desc' };
+    let investorSort = { key: 'total', dir: 'desc' };
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // DASHBOARD RANGE, CATEGORY HELPERS
+    // ═══════════════════════════════════════════════════════════════════════
+    let dashRange = 'all';
+    function setDashRange(v) { dashRange = v; render() }
+    function dashFilters() {
+      const iso = d => d.toISOString().slice(0, 10), now = new Date();
+      if (dashRange === 'month') return { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)) };
+      const days = dashRange === '30' ? 30 : dashRange === '90' ? 90 : 0;
+      if (days) { const d = new Date(now); d.setDate(d.getDate() - days); return { from: iso(d) } }
+      return {};
+    }
+    const CAT_COLORS = { 'Land Lease': '#10b981', 'Land Clearing': '#14b8a6', 'Legal/Lawyer': '#3b82f6', 'Labor': '#f59e0b', 'Equipment/Machinery': '#ef4444', 'Seeds': '#22c55e', 'Fertilizers/Manure': '#a855f7', 'Tools': '#f97316', 'Shelter': '#06b6d4', 'Survey/Measurement': '#8b5cf6', 'Transportation': '#0ea5e9', 'Talk Time': '#ec4899', 'Other': '#6b7280', 'Uncategorized': '#6b7280' };
+    const CAT_EXTRA = ['#eab308', '#84cc16', '#f43f5e', '#d946ef', '#38bdf8', '#fb7185', '#34d399', '#fbbf24', '#a3e635', '#c084fc'];
+    function catColor(name) {
+      if (CAT_COLORS[name]) return CAT_COLORS[name];
+      let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+      return CAT_EXTRA[h % CAT_EXTRA.length];
+    }
+    function categoryGroups(rows) {
+      const map = {};
+      rows.forEach(r => {
+        const label = String(r.category || '').trim().replace(/\s+/g, ' ') || 'Uncategorized';
+        const key = categoryKey(label);
+        const g = map[key] || (map[key] = { name: label, total: 0, count: 0, items: [] });
+        g.total += r.amount || 0; g.count++; g.items.push(r);
+      });
+      return Object.values(map).sort((a, b) => b.total - a.total);
+    }
+    function openCF(id) {
+      tab = 'cashflow'; render();
+      setTimeout(() => {
+        const row = document.getElementById('cfd-' + id); if (!row) return;
+        row.style.display = 'table-row';
+        const prev = row.previousElementSibling, ch = prev && prev.querySelector('.chev'); if (ch) ch.textContent = '▾';
+        row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }, 60);
+    }
+    function toggleCat(i, forceOpen) {
+      const b = document.getElementById('catb-' + i); if (!b) return;
+      const open = typeof forceOpen === 'boolean' ? forceOpen : b.style.display === 'none';
+      b.style.display = open ? 'block' : 'none';
+      const ch = document.getElementById('catch-' + i); if (ch) ch.textContent = open ? '▾' : '▸';
+    }
+    function toggleAllCats(open) { categoryGroups(db.expenses).forEach((g, i) => toggleCat(i, open)) }
+    function openCategory(name) {
+      tab = 'categories'; render();
+      setTimeout(() => {
+        const i = categoryGroups(db.expenses).findIndex(g => categoryKey(g.name) === categoryKey(name)); if (i < 0) return;
+        toggleCat(i, true);
+        const el = document.getElementById('catc-' + i); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }, 60);
+    }
+
 
     // Theme is local UI preference only. Auto follows the operating-system/browser theme and is the default.
     const THEME_KEY = 'farm_cashflow_theme';
@@ -496,11 +553,16 @@
       else{expenseSort.key=key;expenseSort.dir=key==='date'?'desc':'asc'}
       render();
     }
+    function setInvestorSort(key){
+      if(investorSort.key===key)investorSort.dir=investorSort.dir==='asc'?'desc':'asc';
+      else{investorSort.key=key;investorSort.dir=key==='name'?'asc':'desc'}
+      render();
+    }
     function sortMark(state,key){return `<span class="sort-mark">${state.key===key?(state.dir==='asc'?'▲':'▼'):'↕'}</span>`}
     function sortTh(label,scope,key,thS,extra=''){
       const isExp=scope==='expense';
-      const state=isExp?expenseSort:cashflowSort[scope];
-      const fn=isExp?`setExpenseSort('${key}')`:`setCashflowSort('${scope}','${key}')`;
+      const state=isExp?expenseSort:(scope==='investor'?investorSort:cashflowSort[scope]);
+      const fn=isExp?`setExpenseSort('${key}')`:(scope==='investor'?`setInvestorSort('${key}')`:`setCashflowSort('${scope}','${key}')`);
       return `<th class="sortable-th" tabindex="0" onclick="${fn}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();${fn}}" style="${thS}${extra}" title="Sort by ${label}">${label}${sortMark(state,key)}</th>`;
     }
 
@@ -508,7 +570,7 @@
     // NAV
     // ═══════════════════════════════════════════════════════════════════════
     function nav() {
-      const allTabs = [{ id: 'dashboard', l: 'Dashboard', i: '📊' }, { id: 'cashflow', l: 'Cash Flow', i: '💰' }, { id: 'expenses', l: 'Expenses', i: '📋' }, { id: 'add', l: 'Add', i: '➕', admin: true }, { id: 'reports', l: 'Reports', i: '📄' }];
+      const allTabs = [{ id: 'dashboard', l: 'Dashboard', i: '📊' }, { id: 'cashflow', l: 'Cash Flow', i: '💰' }, { id: 'expenses', l: 'Expenses', i: '📋' }, { id: 'categories', l: 'Categories', i: '🗂️' }, { id: 'add', l: 'Add', i: '➕', admin: true }, { id: 'reports', l: 'Reports', i: '📄' }];
       const ts = allTabs.filter(t => !t.admin || isAdmin());
       const linked=db.expenses.filter(e=>e.linkedCfId||(e.linkedCfIds&&e.linkedCfIds.length)).length;
       return `<nav class="app-nav" style="background:var(--surface);border-bottom:1px solid var(--border);padding:0 20px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:100;">
@@ -536,6 +598,7 @@
         case 'dashboard': return dashboard();
         case 'cashflow': return cashflowView();
         case 'expenses': return expensesView();
+        case 'categories': return categoriesView();
         case 'add': return isAdmin()?addView():(tab='dashboard',dashboard());
         case 'reports': return reportsView();
       }
@@ -545,142 +608,128 @@
     // DASHBOARD — with linkage analytics & Partner Share
     // ═══════════════════════════════════════════════════════════════════════
     function dashboard() {
-      const a = analytics(db);
-      const util = a.totalIn > 0 ? ((a.totalOut / a.totalIn) * 100).toFixed(1) : 0;
-      const cC = { 'Land Lease': '#10b981', 'Land Clearing': '#14b8a6', 'Legal/Lawyer': '#3b82f6', 'Labor': '#f59e0b', 'Equipment/Machinery': '#ef4444', 'Seeds': '#22c55e', 'Fertilizers/Manure': '#a855f7', 'Tools': '#f97316', 'Shelter': '#06b6d4', 'Survey/Measurement': '#8b5cf6', 'Transportation': '#0ea5e9', 'Talk Time': '#ec4899', 'Other': '#6b7280' };
-      const extraColors=['#14b8a6','#eab308','#84cc16','#f43f5e','#a3e635'];
-      const ce = Object.entries(a.cats).filter(([, v]) => v > 0).sort((a,b)=>b[1]-a[1]);
-      ce.forEach(([c],i)=>{if(!cC[c])cC[c]=extraColors[i%extraColors.length]});
-      const ct = ce.reduce((s, [, v]) => s + v, 0) || 1;
-      let ca = 0; const segs = ce.map(([c, v]) => { const s = ca; ca += (v / ct) * 360; return { c, v, s, e: ca, col: cC[c] } });
-      function pt(cx, cy, r, ang) { const d = (ang - 90) * Math.PI / 180; return { x: cx + r * Math.cos(d), y: cy + r * Math.sin(d) } }
-      function ap(cx, cy, r, sa, ea) { const s = pt(cx, cy, r, ea), e = pt(cx, cy, r, sa); return `M ${s.x} ${s.y} A ${r} ${r} 0 ${ea - sa > 180 ? 1 : 0} 0 ${e.x} ${e.y}` }
-      const donut = `<svg viewBox="0 0 200 200" style="width:160px;height:160px;">${segs.map(s => `<path d="${ap(100, 100, 75, s.s, s.e - 0.5)}" fill="none" stroke="${s.col}" stroke-width="22" stroke-linecap="round"/>`).join('')}<text x="100" y="92" text-anchor="middle" fill="var(--text)" font-size="16" font-weight="800">${fmtI(ct)}</text><text x="100" y="108" text-anchor="middle" fill="var(--muted)" font-size="9">ZMW</text></svg>`;
+      const A = analytics(db);                 // all-time: balance, runway, unlinked
+      const a = analytics(db, dashFilters());  // selected period
+      const today = new Date(), iso = d => d.toISOString().slice(0, 10);
 
-      const pe = Object.entries(a.byPerson).sort((a, b) => b[1] - a[1]);
+      // Runway: average weekly spend over the last 4 weeks (or less if the project is younger)
+      const outs = db.cashflow.filter(r => r.type === 'out' && r.exchangeDate);
+      const firstOut = outs.reduce((m, r) => (!m || r.exchangeDate < m) ? r.exchangeDate : m, '');
+      const spanWeeks = firstOut ? Math.max(1, (today - new Date(firstOut)) / (7 * 864e5)) : 1;
+      const winWeeks = Math.min(4, spanWeeks);
+      const since = iso(new Date(today.getTime() - 28 * 864e5));
+      const recent = outs.filter(r => r.exchangeDate >= since).reduce((s, r) => s + (r.amountAED || 0), 0);
+      const burn = recent / winWeeks;
+      const runway = burn > 0 ? A.balance / burn : null;
+
+      // Attention panel data
+      const outRecs = db.cashflow.filter(r => r.type === 'out' && r.zmwEquiv > 0).map(r => { const used = getLinkedTotal(db, r.id); return { r, used, rem: r.zmwEquiv - used } });
+      const over = outRecs.filter(x => x.rem < -0.5).sort((x, y) => x.rem - y.rem);
+      const unspent = outRecs.filter(x => x.rem >= 1).sort((x, y) => y.rem - x.rem);
+      const unlinked = A.unlinkedExp;
+      const budgetTot = outRecs.reduce((s, x) => s + x.r.zmwEquiv, 0), usedTot = outRecs.reduce((s, x) => s + x.used, 0);
+      const issues = over.length + unlinked.length;
+      const note = r => escH(String(r.notes || '').slice(0, 30)) || '—';
+      const attCard = (title, color, body) => `<div style="background:var(--surface2);border:1px solid var(--border);border-left:3px solid ${color};border-radius:10px;padding:12px 14px;"><div style="font-size:10px;font-weight:800;color:${color};text-transform:uppercase;letter-spacing:0.4px;margin-bottom:8px;">${title}</div>${body}</div>`;
+      const attRow = (id, left, right, color) => `<div onclick="openCF(${id})" style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:11px;cursor:pointer;"><span style="color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${left}</span><b style="color:${color};white-space:nowrap;">${right}</b></div>`;
+      const none = '<div style="font-size:11px;color:var(--muted);">None ✓</div>';
+
+      // Category list: top 6 + "Other"
+      const cg = categoryGroups(a.filteredExp);
+      const ct = cg.reduce((s, g) => s + g.total, 0) || 1;
+      const top = cg.slice(0, 6), rest = cg.slice(6);
+      const restTotal = rest.reduce((s, g) => s + g.total, 0);
+      const cmax = top.length ? top[0].total : 1;
+      const catRow = (name, total, color, click) => `<div ${click ? `onclick="${click}"` : ''} style="margin-bottom:11px;cursor:pointer;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><span style="display:flex;align-items:center;gap:7px;font-size:11px;font-weight:600;"><span style="width:9px;height:9px;border-radius:3px;background:${color};"></span>${escH(name)}</span><span style="font-size:11px;"><b>K ${fmtI(total)}</b> <span style="color:var(--muted);">${(total / ct * 100).toFixed(1)}%</span></span></div><div style="background:var(--surface2);border-radius:4px;height:7px;overflow:hidden;"><div style="background:${color};height:100%;width:${(total / (cmax || 1) * 100).toFixed(1)}%;border-radius:4px;"></div></div></div>`;
+
+      // Monthly spend (last 12 months of the selected period)
+      const byMonth = {};
+      a.filteredExp.forEach(r => { const m = String(r.date || '').slice(0, 7); if (m.length === 7) byMonth[m] = (byMonth[m] || 0) + (r.amount || 0) });
+      let months = Object.keys(byMonth).sort();
+      if (months.length) {
+        const [y0, m0] = months[0].split('-').map(Number), [y1, m1] = months[months.length - 1].split('-').map(Number);
+        const filled = []; let y = y0, m = m0;
+        while (y < y1 || (y === y1 && m <= m1)) { filled.push(y + '-' + String(m).padStart(2, '0')); m++; if (m > 12) { m = 1; y++ } }
+        months = filled.slice(-12);
+      }
+      const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const maxM = Math.max(1, ...months.map(k => byMonth[k] || 0));
+      const peak = months.reduce((p, k) => (byMonth[k] || 0) > (byMonth[p] || 0) ? k : p, months[0] || '');
+      const step = months.length ? 380 / months.length : 0, bw = step * 0.62;
+      const kfmt = n => n >= 1000 ? Math.round(n / 1000) + 'k' : String(Math.round(n));
+      const chart = months.length ? `<svg viewBox="0 0 400 150" style="width:100%;height:150px;"><line x1="10" y1="122" x2="390" y2="122" stroke="var(--border)"/>${months.map((k, i) => {
+        const v = byMonth[k] || 0, h = (v / maxM) * 92, x = 10 + i * step + (step - bw) / 2, y = 122 - h, [yy, mm] = k.split('-');
+        return `<g><title>${MN[+mm - 1]} ${yy}: K ${fmtI(v)}</title><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(h, v > 0 ? 1.5 : 0).toFixed(1)}" rx="2" fill="${k === peak ? 'var(--orange)' : 'var(--accent)'}"/>${v > 0 ? `<text x="${(x + bw / 2).toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" fill="var(--muted)" font-size="7">${kfmt(v)}</text>` : ''}<text x="${(x + bw / 2).toFixed(1)}" y="134" text-anchor="middle" fill="var(--muted)" font-size="7.5">${MN[+mm - 1]}</text>${(mm === '01' || i === 0) ? `<text x="${(x + bw / 2).toFixed(1)}" y="144" text-anchor="middle" fill="var(--muted)" font-size="6.5">${yy}</text>` : ''}</g>`}).join('')}</svg>` : '<div style="font-size:11px;color:var(--muted);padding:30px 0;text-align:center;">No expenses in this period.</div>';
+
+      const pe = Object.entries(a.byPerson).sort((x, y) => y[1] - x[1]);
       const mp = pe.length ? pe[0][1] : 1;
       const pc = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444'];
 
-      // Calculate Partner Shares
       const partnerTotals = {};
-      db.cashflow.filter(r => r.type === 'in').forEach(r => {
-        const p = r.partner || 'Unknown';
-        partnerTotals[p] = (partnerTotals[p] || 0) + (r.amountAED || 0);
-      });
-      const partnerShares = Object.entries(partnerTotals).map(([p, amt]) => {
-        return { partner: p, amount: amt, pct: a.totalIn > 0 ? ((amt / a.totalIn) * 100).toFixed(1) : 0 };
-      }).sort((x, y) => y.amount - x.amount);
-      const mpShare = partnerShares.length ? partnerShares[0].amount : 1;
+      a.filteredCF.filter(r => r.type === 'in').forEach(r => { const p = r.partner || 'Unknown'; partnerTotals[p] = (partnerTotals[p] || 0) + (r.amountAED || 0) });
+      const partnerShares = Object.entries(partnerTotals).map(([p, amt]) => ({ partner: p, amount: amt, pct: a.totalIn > 0 ? ((amt / a.totalIn) * 100).toFixed(1) : 0 })).sort((x, y) => y.amount - x.amount);
 
-      // Budget utilization per cashflow-out
-      const outRecs = db.cashflow.filter(r => r.type === 'out' && r.zmwEquiv > 0);
-      const budgetRows = outRecs.map(r => {
-        const used = getLinkedTotal(db, r.id);
-        const pct = r.zmwEquiv > 0 ? ((used / r.zmwEquiv) * 100).toFixed(0) : 0;
-        return { id: r.id, sn: r.sn, notes: r.notes, budget: r.zmwEquiv, used, remaining: r.zmwEquiv - used, pct };
-      });
+      const card = 'background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;';
+      const rangeLabel = { all: 'All time', month: 'This month', '30': 'Last 30 days', '90': 'Last 90 days' }[dashRange];
 
       return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:10px;flex-wrap:wrap;">
+      <div><div style="font-size:16px;font-weight:800;">Dashboard</div><div style="font-size:11px;color:var(--muted);">${rangeLabel} · balance and runway are always all-time</div></div>
+      <select onchange="setDashRange(this.value)" aria-label="Date range" style="${inputS}width:auto;min-width:150px;">
+        ${[['all', 'All time'], ['month', 'This month'], ['30', 'Last 30 days'], ['90', 'Last 90 days']].map(([v, l]) => `<option value="${v}" ${dashRange === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select>
+    </div>
+
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;margin-bottom:22px;">
       ${kpi('Total Funded', `AED ${fmt(a.totalIn)}`, '💵', '--accent', a.inCount + ' CF-IN')}
       ${kpi('Total Spent', `AED ${fmt(a.totalOut)}`, '📤', '--orange', a.outCount + ' CF-OUT')}
-      ${kpi('Balance', `AED ${fmt(a.balance)}`, '🏦', a.balance >= 1000 ? '--accent' : (a.balance >= 0 ? '--orange' : '--red'), a.balance >= 1000 ? 'Healthy' : (a.balance >= 0 ? '⚠ Low' : '⚠ Over'))}
+      ${kpi('Balance', `AED ${fmt(A.balance)}`, '🏦', A.balance >= 1000 ? '--accent' : (A.balance >= 0 ? '--orange' : '--red'), A.balance >= 1000 ? 'All-time · Healthy' : (A.balance >= 0 ? 'All-time · ⚠ Low' : 'All-time · ⚠ Over'))}
       ${kpi('ZMW Expenses', `K ${fmt(a.totalExp)}`, '💸', '--blue', a.expCount + ' payments')}
+      ${kpi('Runway', runway === null ? '—' : `${runway.toFixed(1)} wks`, '⏳', runway === null ? '--muted' : (runway < 4 ? '--red' : runway < 8 ? '--orange' : '--accent'), burn > 0 ? `~AED ${fmtI(burn)}/week (last 4 wks)` : 'No recent spending')}
       ${kpi('Avg Rate', a.avgRate.toFixed(2), '💱', '--purple', 'AED→ZMW')}
     </div>
-    
-    <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:14px;margin-bottom:22px;">
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;">
-        <div style="font-size:12px;font-weight:700;margin-bottom:14px;">Spend by Category</div>
-        <div style="display:flex;align-items:center;gap:16px;">${donut}<div style="flex:1;">${ce.map(([c, v]) => `<div style="display:flex;align-items:center;gap:7px;margin-bottom:8px;"><div style="width:9px;height:9px;border-radius:3px;background:${cC[c]};"></div><div style="flex:1;font-size:11px;"><div style="color:var(--muted);">${c}</div><div style="font-weight:700;">K ${fmtI(v)}</div></div><div style="font-size:10px;color:var(--muted);">${(v / ct * 100).toFixed(0)}%</div></div>`).join('')}</div></div>
+
+    <div style="${card}margin-bottom:22px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:8px;"><span style="font-size:15px;">${issues ? '⚠️' : '✅'}</span><div><div style="font-size:13px;font-weight:800;">${issues ? 'Needs attention' : 'All expenditures reconciled'}</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;">Budget check · K ${fmtI(usedTot)} of K ${fmtI(budgetTot)} used${budgetTot ? ` (${(usedTot / budgetTot * 100).toFixed(1)}%)` : ''}</div></div></div>
       </div>
-      
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><div style="font-size:12px;font-weight:700;">By Recipient (ZMW)</div><div style="font-size:9px;color:var(--muted);">${pe.length} recipients</div></div>
-        <div style="max-height:280px;overflow-y:auto;padding-right:4px;">
-        ${pe.slice(0,6).map(([n, v], i) => `<div style="margin-bottom:12px;"><div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span style="font-size:11px;font-weight:600;">${n}</span><span style="font-size:11px;font-weight:700;color:${pc[i % 5]};">K ${fmtI(v)}</span></div><div style="background:var(--surface2);border-radius:5px;height:8px;overflow:hidden;"><div style="background:${pc[i % 5]};height:100%;width:${(v / mp * 100).toFixed(1)}%;border-radius:5px;"></div></div></div>`).join('')}
-        ${pe.length>6?`<div style="font-size:9px;color:var(--muted);text-align:center;padding-top:4px;">+${pe.length-6} more</div>`:''}
-        </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;">
+        ${attCard(`Over budget (${over.length})`, 'var(--red)', over.length ? over.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(-x.rem)} over`, 'var(--red)')).join('') + (over.length > 5 ? `<div style="font-size:10px;color:var(--muted);padding-top:4px;">+${over.length - 5} more</div>` : '') : none)}
+        ${attCard(`Unspent budget (${unspent.length})`, 'var(--blue)', unspent.length ? unspent.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(x.rem)} left`, 'var(--blue)')).join('') + `<div style="font-size:10px;color:var(--muted);padding-top:4px;">K ${fmtI(unspent.reduce((s, x) => s + x.rem, 0))} across ${unspent.length} receipt${unspent.length === 1 ? '' : 's'}${unspent.length > 5 ? ` · +${unspent.length - 5} more` : ''}</div>` : none)}
+        ${attCard(`Unlinked expenses (${unlinked.length})`, 'var(--orange)', unlinked.length ? `<div onclick="go('expenses')" style="font-size:11px;color:var(--muted);cursor:pointer;">${unlinked.length} expense${unlinked.length === 1 ? ' has' : 's have'} no funding receipt. <b style="color:var(--orange);">Review →</b></div>` : none)}
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:22px;">
+      <div style="${card}">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><div style="font-size:12px;font-weight:700;">Spend by Category</div><div style="font-size:9px;color:var(--muted);">${cg.length} categories · K ${fmtI(ct)}</div></div>
+        ${top.length ? top.map(g => catRow(g.name, g.total, catColor(g.name), `openCategory('${String(g.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`)).join('') : '<div style="font-size:11px;color:var(--muted);">No expenses in this period.</div>'}
+        ${rest.length ? catRow(`Other (${rest.length} categories)`, restTotal, '#6b7280', "go('categories')") : ''}
+        ${cg.length ? `<div onclick="go('categories')" style="margin-top:4px;font-size:11px;font-weight:700;color:var(--accent);cursor:pointer;">View all categories →</div>` : ''}
       </div>
 
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;">
+      <div style="${card}">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;"><div style="font-size:12px;font-weight:700;">Monthly Spend (ZMW)</div><div style="font-size:9px;color:var(--muted);">${peak ? `Peak: ${MN[+peak.split('-')[1] - 1]} ${peak.split('-')[0]} · K ${fmtI(byMonth[peak] || 0)}` : ''}</div></div>
+        ${chart}
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:22px;">
+      <div style="${card}">
         <div style="font-size:12px;font-weight:700;margin-bottom:14px;">Partner Share (AED)</div>
-        ${partnerShares.length ? partnerShares.map((ps, i) => `<div style="margin-bottom:12px;"><div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span style="font-size:11px;font-weight:600;">${ps.partner}</span><span style="font-size:11px;font-weight:700;color:var(--accent);">AED ${fmt(ps.amount)} <span style="color:var(--muted);font-weight:500;">(${ps.pct}%)</span></span></div><div style="background:var(--surface2);border-radius:5px;height:8px;overflow:hidden;"><div style="background:var(--accent);height:100%;width:${ps.pct}%;border-radius:5px;"></div></div></div>`).join('') : '<div style="font-size:11px;color:var(--muted);">No funding records yet.</div>'}
+        ${partnerShares.length ? partnerShares.map(ps => `<div style="margin-bottom:12px;"><div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span style="font-size:11px;font-weight:600;">${escH(ps.partner)}</span><span style="font-size:11px;font-weight:700;color:var(--accent);">AED ${fmt(ps.amount)} <span style="color:var(--muted);font-weight:500;">(${ps.pct}%)</span></span></div><div style="background:var(--surface2);border-radius:5px;height:8px;overflow:hidden;"><div style="background:var(--accent);height:100%;width:${ps.pct}%;border-radius:5px;"></div></div></div>`).join('') : '<div style="font-size:11px;color:var(--muted);">No funding in this period.</div>'}
+      </div>
+
+      <div style="${card}">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><div style="font-size:12px;font-weight:700;">By Recipient (ZMW)</div><div style="font-size:9px;color:var(--muted);">${pe.length} recipients</div></div>
+        ${pe.slice(0, 5).map(([n, v], i) => `<div style="margin-bottom:12px;"><div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span style="font-size:11px;font-weight:600;">${escH(n)}</span><span style="font-size:11px;font-weight:700;color:${pc[i % 5]};">K ${fmtI(v)}</span></div><div style="background:var(--surface2);border-radius:5px;height:8px;overflow:hidden;"><div style="background:${pc[i % 5]};height:100%;width:${(v / mp * 100).toFixed(1)}%;border-radius:5px;"></div></div></div>`).join('')}
+        ${pe.length > 5 ? `<div style="font-size:10px;color:var(--muted);text-align:center;padding-top:2px;">+${pe.length - 5} more recipients</div>` : ''}
+        ${!pe.length ? '<div style="font-size:11px;color:var(--muted);">No expenses in this period.</div>' : ''}
       </div>
     </div>
-
-    ${(() => {
-          const de = Object.entries(a.dateMap);
-          const mc = de.length ? de[de.length - 1][1] : 1;
-          const lp = de.map(([, v], i) => `${20 + ((i / (de.length - 1 || 1)) * 360)},${130 - (v / mc) * 100}`).join(' ');
-          return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:22px;">
-        <div style="display:flex;justify-content:space-between;margin-bottom:10px;"><div style="font-size:12px;font-weight:700;">Cumulative Expenses</div><div style="font-size:11px;font-weight:700;color:var(--accent);">K ${fmtI(mc)}</div></div>
-        <svg viewBox="0 0 400 150" style="width:100%;height:140px;"><defs><linearGradient id="aG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#10b981" stop-opacity="0.25"/><stop offset="100%" stop-color="#10b981" stop-opacity="0.02"/></linearGradient></defs><line x1="20" y1="130" x2="380" y2="130" stroke="var(--border)"/>${de.length > 1 ? `<polygon points="${lp} 380,130 20,130" fill="url(#aG)"/><polyline points="${lp}" fill="none" stroke="#10b981" stroke-width="2.5" stroke-linecap="round"/>${de.map(([, v], i) => { const x = 20 + (i / (de.length - 1 || 1)) * 360, y = 130 - (v / mc) * 100; return `<circle cx="${x}" cy="${y}" r="3.5" fill="#10b981" stroke="var(--surface)" stroke-width="2"/>`; }).join('')}` : ''}</svg>
-      </div>`;
-        })()}
-
-    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:22px;margin-bottom:22px;">
-      <div onclick="budgetExpanded=!budgetExpanded;render()" style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;">
-        <div style="display:flex;align-items:center;gap:8px;">
-          <div style="width:28px;height:28px;background:linear-gradient(135deg,var(--accent),var(--blue));border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:13px;">🔗</div>
-          <div><div style="font-size:13px;font-weight:800;">Budget Utilization</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;">Cashflow-OUT → Expenses</div></div>
-        </div>
-        <div style="display:flex;align-items:center;gap:12px;">
-          <div style="text-align:right;">
-            <div style="font-size:14px;font-weight:800;color:${(() => { const avg = budgetRows.length ? Math.round(budgetRows.reduce((s, r) => s + parseFloat(r.pct), 0) / budgetRows.length) : 0; return avg > 100 ? 'var(--red)' : avg > 80 ? 'var(--orange)' : 'var(--accent)'; })()};">${budgetRows.length ? Math.round(budgetRows.reduce((s, r) => s + parseFloat(r.pct), 0) / budgetRows.length) : 0}% avg</div>
-            <div style="font-size:9px;color:var(--muted);">${budgetRows.length} records · K ${fmtI(budgetRows.reduce((s, r) => s + r.used, 0))} / K ${fmtI(budgetRows.reduce((s, r) => s + r.budget, 0))}</div>
-          </div>
-          <div style="font-size:16px;color:var(--muted);transition:transform 0.3s;transform:rotate(${budgetExpanded ? '180' : '0'}deg);">▼</div>
-        </div>
-      </div>
-      ${!budgetExpanded ? `
-        <div style="margin-top:14px;">
-          <div style="position:relative;background:var(--bg);border-radius:6px;height:10px;overflow:hidden;box-shadow:inset 0 1px 3px rgba(0,0,0,0.3);">
-            <div style="background:linear-gradient(90deg,var(--accent),var(--blue));height:100%;width:${budgetRows.length ? Math.min(100, Math.round(budgetRows.reduce((s, r) => s + parseFloat(r.pct), 0) / budgetRows.length)) : 0}%;border-radius:6px;transition:width 0.5s ease;box-shadow:0 0 8px rgba(16,185,129,0.3);"></div>
-          </div>
-          <div style="display:flex;justify-content:space-between;margin-top:5px;">
-            <span style="font-size:9px;color:var(--muted);">Click to expand individual records</span>
-            <span style="font-size:9px;color:var(--muted);">${budgetRows.filter(r => r.pct >= 100).length}/${budgetRows.length} fully utilized</span>
-          </div>
-        </div>
-      `: `
-        <div style="margin-top:16px;display:grid;gap:12px;">
-        ${budgetRows.map(r => {
-          const color = r.used > r.budget ? '#ef4444' : r.pct >= 100 ? '#10b981' : r.pct > 80 ? '#f59e0b' : '#3b82f6';
-          const gradient = r.used > r.budget ? 'linear-gradient(90deg,#ef4444,#f87171)' : r.pct >= 100 ? 'linear-gradient(90deg,#059669,#10b981)' : r.pct > 80 ? 'linear-gradient(90deg,#d97706,#f59e0b)' : 'linear-gradient(90deg,#2563eb,#3b82f6)';
-          const barW = Math.min(100, (r.used / r.budget * 100)).toFixed(1);
-          const statusIcon = r.used > r.budget ? '🔴' : r.pct >= 100 ? '✅' : r.pct > 80 ? '🟡' : '🔵';
-          return `<div style="background:var(--surface2);border-radius:10px;padding:14px 16px;border:1px solid var(--border);transition:all 0.2s;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span style="font-size:12px;">${statusIcon}</span>
-              <div>
-                <div style="font-size:11px;font-weight:700;color:var(--text);">#${r.sn} ${(r.notes || '').slice(0, 35)}</div>
-                <div style="font-size:9px;color:var(--muted);margin-top:1px;">Budget: K ${fmtI(r.budget)}</div>
-              </div>
-            </div>
-            <div style="text-align:right;">
-              <div style="font-size:12px;font-weight:800;color:${color};">${r.pct}%</div>
-              <div style="font-size:9px;color:var(--muted);">K ${fmtI(r.used)} used</div>
-            </div>
-          </div>
-          <div style="position:relative;background:var(--bg);border-radius:6px;height:10px;overflow:hidden;box-shadow:inset 0 1px 3px rgba(0,0,0,0.3);">
-            <div style="background:${gradient};height:100%;width:${barW}%;border-radius:6px;transition:width 0.5s ease;box-shadow:0 0 8px ${color}40;"></div>
-          </div>
-          <div style="display:flex;justify-content:space-between;margin-top:5px;">
-            <span style="font-size:9px;color:var(--muted);">${r.used > r.budget ? `⚠ Over by K ${fmtI(r.used - r.budget)}` : `K ${fmtI(r.remaining)} remaining`}</span>
-            <span style="font-size:9px;color:var(--muted);">K ${fmtI(r.used)} / K ${fmtI(r.budget)}</span>
-          </div>
-        </div>`}).join('')}
-        </div>
-      `}
-    </div>
-
-    ${a.overBudget.length ? `<div style="background:linear-gradient(135deg,#7f1d1d20,#7f1d1d10);border:1px solid #ef444440;border-radius:var(--radius);padding:14px 18px;margin-bottom:22px;display:flex;align-items:center;gap:10px;"><span style="font-size:18px;">⚠️</span><div><div style="font-size:11px;font-weight:700;color:var(--red);">${a.overBudget.length} record(s) over budget</div><div style="font-size:10px;color:var(--muted);">Consider redistributing expenses to other cashflow-out records.</div></div></div>` : ''}
-${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b20,#f59e0b10);border:1px solid #f59e0b40;border-radius:var(--radius);padding:14px 18px;margin-bottom:22px;display:flex;align-items:center;gap:10px;cursor:pointer;" onclick="go('expenses')"><span style="font-size:18px;">🔗</span><div><div style="font-size:11px;font-weight:700;color:var(--orange);">${a.unlinkedExp.length} unlinked expense(s) found</div><div style="font-size:10px;color:var(--muted);">Click here to view your expenses and assign them to a cashflow budget.</div></div></div>` : ''}
   </div>`}
 
-    function kpi(l, v, i, c, s) { return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;position:relative;overflow:hidden;"><div style="position:absolute;top:-8px;right:-8px;font-size:40px;opacity:0.05;">${i}</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.4px;font-weight:600;">${l}</div><div style="font-size:18px;font-weight:800;color:var(${c});margin:5px 0 3px;">${v}</div><div style="font-size:10px;color:var(--muted);">${s}</div></div>` }
+    function kpi(l, v, i, c, s) { return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;position:relative;overflow:hidden;"><div style="position:absolute;top:-8px;right:-8px;font-size:40px;opacity:0.05;">${i}</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.4px;font-weight:600;">${l}</div><div style="font-size:18px;font-weight:800;color:var(${c},var(--muted));margin:5px 0 3px;">${v}</div><div style="font-size:10px;color:var(--muted);">${s}</div></div>` }
 
     // ═══════════════════════════════════════════════════════════════════════
     // CASHFLOW TABLE
@@ -693,7 +742,16 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
         if (key === 'used') return getLinkedTotal(db, r.id);
         return r[key];
       };
-      const inRows = sortedCopy(inBase, r => cfVal(r,'in',cashflowSort.in.key), cashflowSort.in.dir);
+      const invMap = {};
+      inBase.forEach(r => {
+        const name = String(r.partner || '').trim().replace(/\s+/g, ' ') || 'Unknown';
+        const key = name.toLowerCase();
+        const g = invMap[key] || (invMap[key] = { name, total: 0, count: 0, last: '', items: [] });
+        g.total += r.amountAED || 0; g.count++; g.items.push(r);
+        const d = r.transferDate || ''; if (d > g.last) g.last = d;
+      });
+      const invRows = sortedCopy(Object.values(invMap), g => g[investorSort.key], investorSort.dir);
+      const totalIn = inBase.reduce((s, r) => s + (r.amountAED || 0), 0);
       const outRows = sortedCopy(outBase, r => cfVal(r,'out',cashflowSort.out.key), cashflowSort.out.dir);
       const thS = 'padding:10px 12px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
       return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
@@ -701,24 +759,24 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
       <div><div style="font-size:16px;font-weight:800;">Cash Flow Records</div><div style="font-size:11px;color:var(--muted);">${rows.length} transactions (${inBase.length} IN, ${outBase.length} OUT)</div></div>
       ${isAdmin()?`<button onclick="go('add');setTimeout(()=>togForm('cf'),50)" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:11px;font-weight:700;">+ Add Transaction</button>`:''}
     </div>
-    ${inRows.length ? `<div style="margin-bottom:20px;">
-      <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-in">↓ IN</span> Funding Received (AED ${fmt(inBase.reduce((s, r) => s + r.amountAED, 0))})</div>
+    ${invRows.length ? `<div style="margin-bottom:20px;">
+      <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-in">↓ IN</span> Funding Received (AED ${fmt(totalIn)}) · ${invRows.length} investor${invRows.length === 1 ? '' : 's'}</div>
       <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
         <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
-        <table style="width:100%;min-width:650px;font-size:11px;">
+        <table style="width:100%;min-width:560px;font-size:11px;">
           <thead><tr style="background:var(--surface2);">
-            ${sortTh('SN','in','sn',thS)}${sortTh('Partner','in','partner',thS)}${sortTh('Amount (AED)','in','amountAED',thS,'text-align:right;')}${sortTh('Transfer Date','in','transferDate',thS,'text-align:center;')}${sortTh('Notes','in','notes',thS)}<th style="${thS}text-align:center;">Actions</th>
+            ${sortTh('Investor','investor','name',thS)}${sortTh('Transfers','investor','count',thS,'text-align:center;')}${sortTh('Total (AED)','investor','total',thS,'text-align:right;')}<th style="${thS}text-align:right;">Share</th>${sortTh('Last Transfer','investor','last',thS,'text-align:center;')}
           </tr></thead>
-          <tbody>${inRows.map((r, i) => `<tr style="border-bottom:1px solid var(--border);${i % 2 ? 'background:var(--surface2);' : ''}">
-            <td style="padding:9px 12px;color:var(--muted);">${r.sn || r.id}</td>
-            <td style="padding:9px 12px;font-weight:600;">${r.partner || '—'}</td>
-            <td style="padding:9px 12px;text-align:right;font-weight:700;color:var(--accent);">${fmt(r.amountAED)}</td>
-            <td style="padding:9px 12px;text-align:center;color:var(--muted);font-size:10px;">${r.transferDate || '—'}</td>
-            <td style="padding:9px 12px;color:var(--muted);font-size:10px;">${r.notes || '—'}</td>
-            <td style="padding:9px 12px;text-align:center;white-space:nowrap;">
-              ${actBtns(`editCF(${r.id})`,`delRec('cashflow',${r.id})`)}
-            </td>
-          </tr>`).join('')}</tbody>
+          <tbody>${invRows.map((g, i) => `<tr onclick="toggleDtl('invd-${i}',this)" title="Click to see the funding flow" style="border-bottom:1px solid var(--border);cursor:pointer;${i % 2 ? 'background:var(--surface2);' : ''}">
+            <td style="padding:9px 12px;font-weight:700;"><span class="chev" style="display:inline-block;width:12px;color:var(--accent);">▸</span>${escH(g.name)}</td>
+            <td style="padding:9px 12px;text-align:center;color:var(--muted);">${g.count}</td>
+            <td style="padding:9px 12px;text-align:right;font-weight:800;color:var(--accent);">${fmt(g.total)}</td>
+            <td style="padding:9px 12px;text-align:right;color:var(--muted);">${totalIn > 0 ? (g.total / totalIn * 100).toFixed(1) : '0.0'}%</td>
+            <td style="padding:9px 12px;text-align:center;color:var(--muted);font-size:10px;">${g.last || '—'}</td>
+          </tr>
+          <tr id="invd-${i}" style="display:none;"><td colspan="5" style="padding:0;background:var(--bg);border-bottom:1px solid var(--border);">${invDetailPanel(g, totalIn)}</td></tr>`).join('')}
+          <tr style="background:var(--bg);"><td style="padding:11px 12px;font-weight:800;">TOTAL</td><td style="padding:11px 12px;text-align:center;color:var(--muted);font-weight:700;">${inBase.length}</td><td style="padding:11px 12px;text-align:right;font-weight:900;color:var(--accent);">${fmt(totalIn)}</td><td style="padding:11px 12px;text-align:right;color:var(--muted);">100%</td><td></td></tr>
+          </tbody>
         </table>
         </div>
       </div>
@@ -735,23 +793,100 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
           <tbody>${outRows.map((r, i) => {
         const used = getLinkedTotal(db, r.id);
         const over = used > (r.zmwEquiv || 0) && (r.zmwEquiv || 0) > 0;
-        return `<tr style="border-bottom:1px solid var(--border);${i % 2 ? 'background:var(--surface2);' : ''}">
-            <td style="padding:9px 12px;color:var(--muted);">${r.sn || r.id}</td>
+        const linked = expensesForCF(r.id);
+        return `<tr onclick="toggleDtl('cfd-${r.id}',this)" title="Click to see linked expenses" style="border-bottom:1px solid var(--border);cursor:pointer;${i % 2 ? 'background:var(--surface2);' : ''}">
+            <td style="padding:9px 12px;color:var(--muted);white-space:nowrap;"><span class="chev" style="display:inline-block;width:12px;color:var(--accent);">▸</span>${r.sn || r.id}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;">${fmt(r.amountAED)}</td>
             <td style="padding:9px 12px;text-align:center;color:var(--muted);font-size:10px;">${r.exchangeDate || '—'}</td>
             <td style="padding:9px 12px;text-align:center;color:var(--purple);font-weight:600;">${r.exchRate || '—'}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;color:var(--orange);">${r.zmwEquiv ? fmtI(r.zmwEquiv) : '—'}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;color:${over ? 'var(--red)' : 'var(--accent)'};">${fmtI(used)}${over ? ' ⚠' : ''}</td>
-            <td style="padding:9px 12px;color:var(--muted);font-size:10px;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${r.notes || '—'}</td>
-            <td style="padding:9px 12px;text-align:center;white-space:nowrap;">
+            <td style="padding:9px 12px;color:var(--muted);font-size:10px;min-width:220px;white-space:normal;word-break:break-word;">${escH(r.notes || '—')}</td>
+            <td onclick="event.stopPropagation()" style="padding:9px 12px;text-align:center;white-space:nowrap;cursor:default;">
               ${actBtns(`editCF(${r.id})`,`delRec('cashflow',${r.id})`)}
             </td>
-          </tr>`}).join('')}</tbody>
+          </tr>
+          <tr id="cfd-${r.id}" style="display:none;"><td colspan="8" style="padding:0;background:var(--bg);border-bottom:1px solid var(--border);">${cfDetailPanel(r, linked, used)}</td></tr>`}).join('')}</tbody>
         </table>
         </div>
       </div>
     </div>`: ''}
   </div>`}
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // LINKED-RECORD DETAIL PANELS (expand on row click)
+    // ═══════════════════════════════════════════════════════════════════════
+    function escH(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }
+    function expCfIds(e) { return e.linkedCfIds && e.linkedCfIds.length ? e.linkedCfIds : (e.linkedCfId ? [e.linkedCfId] : []) }
+    function expensesForCF(cfId) { return db.expenses.filter(e => expCfIds(e).includes(cfId)).sort((a, b) => String(a.date).localeCompare(String(b.date))) }
+    function toggleDtl(id, row) {
+      const el = document.getElementById(id); if (!el) return;
+      const open = el.style.display === 'none';
+      el.style.display = open ? 'table-row' : 'none';
+      const ch = row && row.querySelector('.chev'); if (ch) ch.textContent = open ? '▾' : '▸';
+    }
+    const dtlTh = 'padding:6px 10px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
+    const dtlTd = 'padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:top;';
+    function cfDetailPanel(r, linked, used) {
+      const budget = r.zmwEquiv || 0, rem = budget - used;
+      const head = `<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:10px;font-size:10px;color:var(--muted);">
+        <strong style="font-size:11px;">Linked expenses (${linked.length})</strong>
+        <span>Budget: <b style="color:var(--orange);">K ${fmtI(budget)}</b></span>
+        <span>Spent: <b>K ${fmtI(used)}</b></span>
+        <span>Remaining: <b style="color:${rem < 0 ? 'var(--red)' : 'var(--accent)'};">K ${fmtI(rem)}</b></span></div>`;
+      if (!linked.length) return `<div style="padding:14px 16px 14px 36px;">${head}<div style="font-size:11px;color:var(--muted);">No expenses are linked to this expenditure yet.</div></div>`;
+      return `<div style="padding:14px 16px 14px 36px;overflow-x:auto;">${head}
+        <table style="width:100%;font-size:10px;min-width:560px;">
+          <thead><tr><th style="${dtlTh}">Date</th><th style="${dtlTh}">Paid To</th><th style="${dtlTh}">Category</th><th style="${dtlTh}">Purpose</th><th style="${dtlTh}text-align:right;">Amount (ZMW)</th></tr></thead>
+          <tbody>${linked.map(e => `<tr>
+            <td style="${dtlTd}white-space:nowrap;">${escH(e.date)}</td>
+            <td style="${dtlTd}font-weight:600;">${escH(e.paidTo)}</td>
+            <td style="${dtlTd}color:var(--muted);">${escH(e.category || '—')}</td>
+            <td style="${dtlTd}color:var(--muted);white-space:normal;word-break:break-word;">${escH(e.purpose)}${expCfIds(e).length > 1 ? ' <span class="link-badge">shared</span>' : ''}</td>
+            <td style="${dtlTd}text-align:right;font-weight:700;color:var(--accent);white-space:nowrap;">K ${fmtI(e.amount)}</td></tr>`).join('')}</tbody>
+        </table></div>`;
+    }
+    function expDetailPanel(e) {
+      const cfs = expCfIds(e).map(id => db.cashflow.find(x => x.id === id)).filter(Boolean);
+      if (!cfs.length) return `<div style="padding:14px 16px 14px 36px;font-size:11px;color:var(--muted);"><strong style="font-size:11px;color:var(--red);">Unlinked.</strong> This expense is not linked to any funding expenditure.</div>`;
+      const cap = cfs.reduce((s, c) => s + (c.zmwEquiv || 0), 0);
+      const warn = e.amount > cap ? `<span style="color:var(--orange);font-weight:700;">⚠ Expense (K ${fmtI(e.amount)}) exceeds the linked budget (K ${fmtI(cap)})</span>` : '';
+      return `<div style="padding:14px 16px 14px 36px;overflow-x:auto;">
+        <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:10px;font-size:10px;color:var(--muted);"><strong style="font-size:11px;">Funded by (${cfs.length})</strong>${warn}</div>
+        <table style="width:100%;font-size:10px;min-width:620px;">
+          <thead><tr><th style="${dtlTh}">SN</th><th style="${dtlTh}">Date</th><th style="${dtlTh}text-align:right;">AED</th><th style="${dtlTh}text-align:center;">Rate</th><th style="${dtlTh}text-align:right;">Budget (ZMW)</th><th style="${dtlTh}text-align:right;">Spent</th><th style="${dtlTh}text-align:right;">Remaining</th><th style="${dtlTh}">Notes</th></tr></thead>
+          <tbody>${cfs.map(c => { const used = getLinkedTotal(db, c.id), rem = (c.zmwEquiv || 0) - used; return `<tr>
+            <td style="${dtlTd}font-weight:700;">#${c.sn || c.id}</td>
+            <td style="${dtlTd}white-space:nowrap;">${escH(c.exchangeDate || '—')}</td>
+            <td style="${dtlTd}text-align:right;">${fmt(c.amountAED)}</td>
+            <td style="${dtlTd}text-align:center;color:var(--purple);">${c.exchRate || '—'}</td>
+            <td style="${dtlTd}text-align:right;font-weight:700;color:var(--orange);">${c.zmwEquiv ? fmtI(c.zmwEquiv) : '—'}</td>
+            <td style="${dtlTd}text-align:right;font-weight:700;color:${rem < 0 ? 'var(--red)' : 'var(--accent)'};">${fmtI(used)}</td>
+            <td style="${dtlTd}text-align:right;font-weight:700;color:${rem < 0 ? 'var(--red)' : 'var(--muted)'};">${fmtI(rem)}</td>
+            <td style="${dtlTd}color:var(--muted);white-space:normal;word-break:break-word;">${escH(c.notes || '—')}</td></tr>`}).join('')}</tbody>
+        </table></div>`;
+    }
+
+    function invDetailPanel(g, totalIn) {
+      const items = [...g.items].sort((a, b) => String(a.transferDate || '').localeCompare(String(b.transferDate || '')) || ((a.sn || 0) - (b.sn || 0)));
+      let cum = 0;
+      const share = totalIn > 0 ? (g.total / totalIn * 100).toFixed(1) : '0.0';
+      return `<div style="padding:14px 16px 14px 36px;overflow-x:auto;">
+        <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:10px;font-size:10px;color:var(--muted);">
+          <strong style="font-size:11px;">${escH(g.name)}: funding flow (${g.count})</strong>
+          <span>Total: <b style="color:var(--accent);">AED ${fmt(g.total)}</b></span>
+          <span>Share: <b>${share}%</b></span></div>
+        <table style="width:100%;font-size:10px;min-width:560px;">
+          <thead><tr><th style="${dtlTh}">SN</th><th style="${dtlTh}">Date</th><th style="${dtlTh}text-align:right;">Amount (AED)</th><th style="${dtlTh}text-align:right;">Running Total</th><th style="${dtlTh}">Notes</th><th style="${dtlTh}text-align:center;">Actions</th></tr></thead>
+          <tbody>${items.map(r => { cum += r.amountAED || 0; return `<tr>
+            <td style="${dtlTd}font-weight:700;">#${r.sn || r.id}</td>
+            <td style="${dtlTd}white-space:nowrap;">${escH(r.transferDate || '—')}</td>
+            <td style="${dtlTd}text-align:right;font-weight:700;color:var(--accent);white-space:nowrap;">${fmt(r.amountAED)}</td>
+            <td style="${dtlTd}text-align:right;color:var(--muted);white-space:nowrap;">${fmt(cum)}</td>
+            <td style="${dtlTd}color:var(--muted);white-space:normal;word-break:break-word;">${escH(r.notes || '—')}</td>
+            <td style="${dtlTd}text-align:center;white-space:nowrap;">${actBtns(`editCF(${r.id})`,`delRec('cashflow',${r.id})`)}</td></tr>`}).join('')}</tbody>
+        </table></div>`;
+    }
 
     // EXPENSES TABLE — shows linked cashflow-out
     // ═══════════════════════════════════════════════════════════════════════
@@ -782,7 +917,7 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
       <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
       <table style="width:100%;min-width:700px;font-size:11px;">
         <thead><tr style="background:var(--surface2);">
-          ${sortTh('#','expense','rowNo',thS)}${sortTh('Date','expense','date',thS)}${sortTh('Amount (ZMW)','expense','amount',thS,'text-align:right;')}${sortTh('Paid To','expense','paidTo',thS)}${sortTh('Purpose','expense','purpose',thS,'white-space:nowrap;')}${sortTh('Linked CF','expense','linked',thS)}<th style="${thS}text-align:center;">Actions</th>
+          ${sortTh('#','expense','rowNo',thS)}${sortTh('Date','expense','date',thS)}${sortTh('Amount (ZMW)','expense','amount',thS,'text-align:right;')}${sortTh('Paid To','expense','paidTo',thS)}${sortTh('Category','expense','category',thS)}${sortTh('Purpose','expense','purpose',thS)}<th style="${thS}text-align:center;">Actions</th>
         </tr></thead>
         <tbody>${rows.map((r, i) => {
         const cfIds = r.linkedCfIds || (r.linkedCfId ? [r.linkedCfId] : []);
@@ -795,28 +930,77 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
         } else {
           const totalCap = cfs.reduce((sum, c) => sum + (c.zmwEquiv || 0), 0);
           if (r.amount > totalCap) {
-            linkDisplay = `<span class="link-badge" style="background:#f59e0b20;color:var(--orange);border:1px solid #f59e0b50;">⚠️ Partial: ${linkLabels}</span>`;
+            linkDisplay = `<span class="link-badge" style="background:#f59e0b20;color:var(--orange);border:1px solid #f59e0b50;">⚠️ Partial funding</span>`;
           } else {
-            linkDisplay = `<span class="link-badge">🔗 ${linkLabels}</span>`;
+            linkDisplay = '';
           }
         }
 
-        return `<tr style="border-bottom:1px solid var(--border);${i % 2 ? 'background:var(--surface2);' : ''}">
-          <td style="padding:9px 14px;color:var(--muted);">${rowNo.get(r.id)||i+1}</td>
+        return `<tr onclick="toggleDtl('expd-${r.id}',this)" title="Click to see the funding expenditure" style="border-bottom:1px solid var(--border);cursor:pointer;${i % 2 ? 'background:var(--surface2);' : ''}">
+          <td style="padding:9px 14px;color:var(--muted);white-space:nowrap;"><span class="chev" style="display:inline-block;width:12px;color:var(--accent);">▸</span>${rowNo.get(r.id)||i+1}</td>
           <td style="padding:9px 14px;">${r.date}</td>
           <td style="padding:9px 14px;text-align:right;font-weight:800;color:var(--accent);font-size:12px;">K ${fmtI(r.amount)}</td>
           <td style="padding:9px 14px;"><div style="display:flex;align-items:center;gap:7px;"><div style="width:26px;height:26px;background:${pCol[r.paidTo] || '#6b7280'};border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;">${(r.paidTo || '?')[0]}</div><span style="font-weight:600;">${r.paidTo}</span></div></td>
-          <td style="padding:9px 14px;color:var(--muted);font-size:10px;white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis;">${r.purpose}</td>
-          <td style="padding:9px 14px;">${linkDisplay}</td>
-          <td style="padding:9px 14px;text-align:center;white-space:nowrap;">
+          <td onclick="event.stopPropagation();openCategory('${String(r.category || 'Uncategorized').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')" title="Open this category" style="padding:9px 14px;white-space:nowrap;cursor:pointer;"><span style="display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:600;"><span style="width:8px;height:8px;border-radius:50%;background:${catColor(String(r.category || 'Uncategorized'))};"></span>${escH(r.category || 'Uncategorized')}</span></td>
+          <td style="padding:9px 14px;color:var(--muted);font-size:10px;min-width:220px;white-space:normal;word-break:break-word;">${linkDisplay ? linkDisplay + ' ' : ''}${escH(r.purpose)}</td>
+          <td onclick="event.stopPropagation()" style="padding:9px 14px;text-align:center;white-space:nowrap;cursor:default;">
             ${actBtns(`editExp(${r.id})`,`delRec('expenses',${r.id})`)}
           </td>
-        </tr>`}).join('')}
+        </tr>
+        <tr id="expd-${r.id}" style="display:none;"><td colspan="7" style="padding:0;background:var(--bg);border-bottom:1px solid var(--border);">${expDetailPanel(r)}</td></tr>`}).join('')}
         <tr style="background:var(--bg);"><td colspan="2" style="padding:11px 14px;font-weight:800;">TOTAL</td><td style="padding:11px 14px;text-align:right;font-weight:900;color:var(--orange);font-size:13px;">K ${fmtI(total)}</td><td colspan="4" style="padding:11px 14px;color:var(--muted);font-size:10px;">${baseRows.length} payments · ${persons.length} recipients</td></tr>
         </tbody>
       </table>
       </div>
     </div>
+  </div>`}
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // CATEGORIES PAGE — one expandable card per category
+    // ═══════════════════════════════════════════════════════════════════════
+    function categoriesView() {
+      const groups = categoryGroups(db.expenses);
+      const total = groups.reduce((s, g) => s + g.total, 0) || 1;
+      const max = groups.length ? groups[0].total : 1;
+      const th = 'padding:7px 10px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
+      const td = 'padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:top;';
+      return `<div style="padding:24px;max-width:1000px;margin:0 auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px;flex-wrap:wrap;">
+      <div><div style="font-size:16px;font-weight:800;">Expense Categories</div><div style="font-size:11px;color:var(--muted);">${groups.length} categories · K ${fmtI(total)} total · click a card to see its expenses</div></div>
+      <div style="display:flex;gap:8px;">
+        <button onclick="toggleAllCats(true)" style="background:var(--surface2);color:var(--muted);border:1px solid var(--border);padding:7px 14px;border-radius:6px;font-size:11px;font-weight:600;">Expand all</button>
+        <button onclick="toggleAllCats(false)" style="background:var(--surface2);color:var(--muted);border:1px solid var(--border);padding:7px 14px;border-radius:6px;font-size:11px;font-weight:600;">Collapse all</button>
+      </div>
+    </div>
+    ${groups.map((g, i) => {
+        const col = catColor(g.name);
+        const items = [...g.items].sort((x, y) => String(y.date).localeCompare(String(x.date)) || (y.id - x.id));
+        return `<div id="catc-${i}" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;overflow:hidden;">
+      <div onclick="toggleCat(${i})" style="padding:14px 16px;cursor:pointer;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span id="catch-${i}" style="display:inline-block;width:12px;color:var(--accent);">▸</span>
+          <span style="width:10px;height:10px;border-radius:3px;background:${col};flex-shrink:0;"></span>
+          <div style="flex:1;min-width:0;"><div style="font-size:13px;font-weight:700;">${escH(g.name)}</div><div style="font-size:10px;color:var(--muted);">${g.count} expense${g.count === 1 ? '' : 's'}</div></div>
+          <div style="text-align:right;"><div style="font-size:14px;font-weight:800;color:var(--accent);">K ${fmtI(g.total)}</div><div style="font-size:10px;color:var(--muted);">${(g.total / total * 100).toFixed(1)}% of total</div></div>
+        </div>
+        <div style="margin-top:10px;background:var(--surface2);border-radius:4px;height:6px;overflow:hidden;"><div style="background:${col};height:100%;width:${(g.total / max * 100).toFixed(1)}%;"></div></div>
+      </div>
+      <div id="catb-${i}" style="display:none;border-top:1px solid var(--border);background:var(--bg);">
+        <div style="overflow-x:auto;padding:6px 16px 12px;">
+          <table style="width:100%;font-size:10px;min-width:520px;">
+            <thead><tr><th style="${th}">Date</th><th style="${th}">Paid To</th><th style="${th}">Purpose</th><th style="${th}text-align:right;">Amount (ZMW)</th><th style="${th}text-align:center;">Actions</th></tr></thead>
+            <tbody>${items.map(r => `<tr>
+              <td style="${td}white-space:nowrap;">${escH(r.date)}</td>
+              <td style="${td}font-weight:600;">${escH(r.paidTo)}</td>
+              <td style="${td}color:var(--muted);white-space:normal;word-break:break-word;">${escH(r.purpose)}</td>
+              <td style="${td}text-align:right;font-weight:700;color:var(--accent);white-space:nowrap;">K ${fmtI(r.amount)}</td>
+              <td style="${td}text-align:center;white-space:nowrap;">${actBtns(`editExp(${r.id})`, `delRec('expenses',${r.id})`)}</td></tr>`).join('')}
+            <tr><td colspan="3" style="padding:9px 10px;font-weight:800;">TOTAL</td><td style="padding:9px 10px;text-align:right;font-weight:900;color:var(--orange);">K ${fmtI(g.total)}</td><td></td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>`}).join('')}
+    ${groups.length ? '' : '<div style="font-size:12px;color:var(--muted);">No expenses yet.</div>'}
   </div>`}
 
     // ADD RECORD FORM — with linking
@@ -1434,7 +1618,7 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
       <div style="margin-top:12px;"><button onclick="clearFilters()" style="background:var(--surface2);color:var(--muted);border:1px solid var(--border);padding:7px 16px;border-radius:6px;font-size:11px;font-weight:600;">Clear Filters</button></div>
     </div>
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;">
-      <div style="font-size:12px;font-weight:700;margin-bottom:12px;">📑 Select PDF Sections</div>
+      <div style="font-size:12px;font-weight:700;margin-bottom:12px;">📑 Select Report Sections (PDF and Excel)</div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;">
         ${sectionCheck('summary', 'Executive Summary', '📋')}
         ${sectionCheck('cfIn', 'Cash Flow — IN', '💰')}
@@ -1470,311 +1654,381 @@ ${a.unlinkedExp.length ? `<div style="background:linear-gradient(135deg,#f59e0b2
     // ═══════════════════════════════════════════════════════════════════════
     // EXCEL GENERATION
     // ═══════════════════════════════════════════════════════════════════════
-    function generateExcel(){
+    async function generateExcel(){
+      if(typeof ExcelJS==='undefined'){toast('Excel library failed to load. Check your connection and retry.');return}
+      if(!pdfSections.summary&&!pdfSections.cfIn&&!pdfSections.cfOut&&!pdfSections.expenses){toast('Select at least one section');return}
       const a=analytics(db,filters);
-      const wb=XLSX.utils.book_new();
+      const wb=new ExcelJS.Workbook();
+      wb.creator='Crops Farming Cashflow';wb.title='Crops Farming Cashflow Report';wb.created=new Date();
 
-      // Sheet 1: Cash Flow IN
-      if(pdfSections.cfIn){
-        const inRows=a.filteredCF.filter(r=>r.type==='in').map((r,i)=>({
-          'SN':r.sn||i+1,'Partner':r.partner||'','Amount (AED)':r.amountAED,'Transfer Date':r.transferDate||'','Notes':r.notes||''
-        }));
-        const ws1=XLSX.utils.json_to_sheet(inRows);
-        XLSX.utils.book_append_sheet(wb,ws1,'CF-IN');
+      // ── Styling constants ──
+      const BRAND='FF14532D',INK='FF1F2937',MUTED='FF6B7280',LINE='FFD9DDE3',BAND='FFF3F6F4';
+      const FONT='Calibri';
+      const FMT={aed:'#,##0.00',zmw:'#,##0.00',signed:'#,##0.00;[Red]-#,##0.00',rate:'0.0000',pct:'0.0%',date:'dd-mmm-yyyy',int:'0'};
+      const thin=c=>({style:'thin',color:{argb:c}});
+      const toDate=s=>{if(!s)return null;const d=new Date(s+'T12:00:00Z');return isNaN(d)?null:d};
+      const today=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+      const fdate=s=>{const d=toDate(s);return d?d.toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric',timeZone:'UTC'}):''};
+      const filterText=[
+        (filters.from||filters.to)?'Period: '+(filters.from?fdate(filters.from):'start')+' to '+(filters.to?fdate(filters.to):'date'):'Period: All dates',
+        'Recipient: '+(filters.person||'All'),
+        'Type: '+(filters.type==='in'?'Cash IN only':filters.type==='out'?'Cash OUT only':'All')
+      ].join('   |   ');
+      const subtitle='Generated '+today+'   |   '+filterText;
+
+      function setup(ws,lastCol,headerRow){
+        ws.views=[headerRow?{state:'frozen',ySplit:headerRow,showGridLines:false}:{showGridLines:false}];
+        ws.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,margins:{left:0.5,right:0.5,top:0.6,bottom:0.6,header:0.3,footer:0.3}};
+        if(headerRow)ws.pageSetup.printTitlesRow=headerRow+':'+headerRow;
+        ws.headerFooter={oddFooter:'&L&8Crops Farming Cashflow&C&8Page &P of &N&R&8&D'};
+      }
+      function banner(ws,title,lastCol){
+        ws.mergeCells(1,1,1,lastCol);ws.mergeCells(2,1,2,lastCol);
+        const t=ws.getCell(1,1);t.value=title;t.font={name:FONT,size:15,bold:true,color:{argb:BRAND}};t.alignment={vertical:'middle'};
+        const s=ws.getCell(2,1);s.value=subtitle;s.font={name:FONT,size:9,color:{argb:MUTED}};s.alignment={vertical:'middle'};
+        ws.getRow(1).height=26;ws.getRow(2).height=16;ws.getRow(3).height=8;
+      }
+      function headerStyle(row,n){
+        for(let c=1;c<=n;c++){const cell=row.getCell(c);cell.font={name:FONT,size:10,bold:true,color:{argb:'FFFFFFFF'}};cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:BRAND}};cell.alignment={vertical:'middle',horizontal:cell.alignment&&cell.alignment.horizontal||'left',wrapText:true};}
+        row.height=22;
       }
 
-      // Sheet 2: Cash Flow OUT
-      if(pdfSections.cfOut){
-        const outRows=a.filteredCF.filter(r=>r.type==='out').map((r,i)=>({
-          'SN':r.sn||i+1,'Amount (AED)':r.amountAED,'Exchange Date':r.exchangeDate||'','Rate':r.exchRate||'','ZMW':r.zmwEquiv||'','Used':getLinkedTotal(db,r.id),'Notes':r.notes||''
-        }));
-        const ws2=XLSX.utils.json_to_sheet(outRows);
-        XLSX.utils.book_append_sheet(wb,ws2,'CF-OUT');
-      }
-
-      // Sheet 3: Expenses
-      if(pdfSections.expenses){
-        const expRows=a.filteredExp.map((r,i)=>{
-          const cfIds=r.linkedCfIds||(r.linkedCfId?[r.linkedCfId]:[]);
-          const links=cfIds.map(id=>{const c=db.cashflow.find(x=>x.id===id);return c?'#'+c.sn:''}).filter(Boolean).join(', ');
-          return{'#':i+1,'Date':r.date,'Amount (ZMW)':r.amount,'Paid To':r.paidTo,'Purpose':r.purpose,'Category':r.category||'','Linked CF':links||'Unlinked'};
+      // Generic data table: cols=[{h,w,fmt,align,total}], rows=array of arrays
+      function dataSheet(name,title,cols,rows,totalLabel){
+        const ws=wb.addWorksheet(name,{properties:{tabColor:{argb:BRAND}}});
+        const n=cols.length,HR=4;
+        cols.forEach((c,i)=>{ws.getColumn(i+1).width=c.w});
+        banner(ws,title,n);
+        const hr=ws.getRow(HR);
+        cols.forEach((c,i)=>{const cell=hr.getCell(i+1);cell.value=c.h;cell.alignment={horizontal:c.align||'left'}});
+        headerStyle(hr,n);
+        rows.forEach((vals,ri)=>{
+          const row=ws.getRow(HR+1+ri);
+          vals.forEach((v,ci)=>{
+            const c=cols[ci],cell=row.getCell(ci+1);
+            cell.value=(v===''||v===undefined)?null:v;
+            if(c.fmt)cell.numFmt=c.fmt;
+            cell.font={name:FONT,size:10,color:{argb:INK}};
+            cell.alignment={vertical:'top',horizontal:c.align||'left',wrapText:!!c.wrap};
+            cell.border={bottom:thin(LINE)};
+            if(ri%2===1)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:BAND}};
+          });
         });
-        const ws3=XLSX.utils.json_to_sheet(expRows);
-        XLSX.utils.book_append_sheet(wb,ws3,'Expenses');
+        const first=HR+1,last=HR+rows.length;
+        if(rows.length){
+          const tr=ws.getRow(last+1);
+          for(let ci=0;ci<n;ci++){
+            const c=cols[ci],cell=tr.getCell(ci+1);
+            if(ci===0)cell.value=totalLabel||'Total';
+            if(c.total){const L=String.fromCharCode(65+ci);const sum=rows.reduce((s,r)=>s+(typeof r[ci]==='number'?r[ci]:0),0);cell.value={formula:'SUBTOTAL(109,'+L+first+':'+L+last+')',result:sum};cell.numFmt=c.fmt}
+            cell.font={name:FONT,size:10,bold:true,color:{argb:INK}};
+            cell.alignment={horizontal:c.align||'left'};
+            cell.border={top:{style:'thin',color:{argb:BRAND}},bottom:{style:'medium',color:{argb:BRAND}}};
+          }
+          tr.height=20;
+          ws.autoFilter={from:{row:HR,column:1},to:{row:last,column:n}};
+        }else{
+          const cell=ws.getCell(HR+1,1);cell.value='No records for the selected filters.';cell.font={name:FONT,size:10,italic:true,color:{argb:MUTED}};
+        }
+        setup(ws,n,HR);
+        return ws;
       }
 
-      // Sheet 4: Summary
+      // ── Summary ──
       if(pdfSections.summary){
-        const sumData=[
-          {'Metric':'Total Funded (AED)','Value':a.totalIn},
-          {'Metric':'Total Spent (AED)','Value':a.totalOut},
-          {'Metric':'Balance (AED)','Value':a.balance},
-          {'Metric':'Total Expenses (ZMW)','Value':a.totalExp},
-          {'Metric':'Avg Exchange Rate','Value':a.avgRate.toFixed(2)},
-          {'Metric':'Linked Expenses','Value':a.linkedExp.length+'/'+a.expCount},
-          {'Metric':'Utilization %','Value':(a.totalIn>0?((a.totalOut/a.totalIn)*100).toFixed(1):'0')+'%'},
-        ];
-        const ws4=XLSX.utils.json_to_sheet(sumData);
-        XLSX.utils.book_append_sheet(wb,ws4,'Summary');
+        const ws=wb.addWorksheet('Summary',{properties:{tabColor:{argb:BRAND}}});
+        [38,20,16,12].forEach((w,i)=>ws.getColumn(i+1).width=w);
+        banner(ws,'Crops Farming Cashflow  |  Financial Summary',4);
+        let r=4;
+        const section=(label,heads)=>{
+          const row=ws.getRow(r);heads.forEach((h,i)=>{const c=row.getCell(i+1);c.value=h;c.alignment={horizontal:i===0?'left':'right'}});
+          headerStyle(row,4);row.getCell(1).value=label;r++;
+        };
+        const line=(label,val,fmt,bold)=>{
+          const row=ws.getRow(r);
+          const l=row.getCell(1),v=row.getCell(2);
+          l.value=label;v.value=val;if(fmt)v.numFmt=fmt;
+          [l,v].forEach(c=>{c.font={name:FONT,size:10,bold:!!bold,color:{argb:INK}};c.border={bottom:thin(LINE)}});
+          v.alignment={horizontal:'right'};
+          for(let c=3;c<=4;c++)row.getCell(c).border={bottom:thin(LINE)};
+          r++;
+        };
+        section('Key Figures',['Key Figures','Value','','']);
+        line('Total Funded (AED)',a.totalIn,FMT.aed);
+        line('Total Spent (AED)',a.totalOut,FMT.aed);
+        line('Balance (AED)',a.balance,FMT.signed,true);
+        line('Funds Utilization',a.totalIn>0?a.totalOut/a.totalIn:0,FMT.pct);
+        line('Total Expenses (ZMW)',a.totalExp,FMT.zmw);
+        line('Average Exchange Rate (AED to ZMW)',a.avgRate,FMT.rate);
+        line('Cash Flow Records',a.txCount,FMT.int);
+        line('Expenses Linked to Cash Out',a.linkedExp.length+' of '+a.expCount);
+        r++;
+        // Category breakdown
+        const cats={};
+        a.filteredExp.forEach(e=>{const k=e.category||'Uncategorized';(cats[k]=cats[k]||{amt:0,n:0});cats[k].amt+=e.amount||0;cats[k].n++});
+        const list=Object.entries(cats).sort((x,y)=>y[1].amt-x[1].amt);
+        const tot=list.reduce((s,x)=>s+x[1].amt,0);
+        const hdr=ws.getRow(r);
+        ['Expenses by Category','Amount (ZMW)','% of Total','Items'].forEach((h,i)=>{const c=hdr.getCell(i+1);c.value=h;c.alignment={horizontal:i===0?'left':'right'}});
+        headerStyle(hdr,4);r++;
+        const f=r;
+        list.forEach(([k,v],i)=>{
+          const row=ws.getRow(r);
+          const vals=[k,v.amt,tot?v.amt/tot:0,v.n],fm=[null,FMT.zmw,FMT.pct,FMT.int];
+          vals.forEach((x,ci)=>{const c=row.getCell(ci+1);c.value=x;if(fm[ci])c.numFmt=fm[ci];c.font={name:FONT,size:10,color:{argb:INK}};c.alignment={horizontal:ci?'right':'left'};c.border={bottom:thin(LINE)};if(i%2===1)c.fill={type:'pattern',pattern:'solid',fgColor:{argb:BAND}}});
+          r++;
+        });
+        if(list.length){
+          const row=ws.getRow(r),l=r-1;
+          const vals=['Total',{formula:'SUM(B'+f+':B'+l+')',result:tot},{formula:'SUM(C'+f+':C'+l+')',result:tot?1:0},{formula:'SUM(D'+f+':D'+l+')',result:list.reduce((s,x)=>s+x[1].n,0)}],fm=[null,FMT.zmw,FMT.pct,FMT.int];
+          vals.forEach((x,ci)=>{const c=row.getCell(ci+1);c.value=x;if(fm[ci])c.numFmt=fm[ci];c.font={name:FONT,size:10,bold:true,color:{argb:INK}};c.alignment={horizontal:ci?'right':'left'};c.border={top:{style:'thin',color:{argb:BRAND}},bottom:{style:'medium',color:{argb:BRAND}}}});
+          row.height=20;
+        }
+        setup(ws,4,0);
       }
 
-      XLSX.writeFile(wb,'Farm_Report_'+new Date().toISOString().slice(0,10)+'.xlsx');
-      toast('📊 Excel Downloaded!');
+      // ── Cash IN ──
+      if(pdfSections.cfIn){
+        const rows=a.filteredCF.filter(r=>r.type==='in').slice().sort((x,y)=>(x.sn||0)-(y.sn||0)).map(r=>[r.sn||'',toDate(r.transferDate),r.partner||'',r.amountAED||0,r.notes||'']);
+        dataSheet('Cash In','Cash Flow  |  Funds Received',[
+          {h:'SN',w:7,align:'center',fmt:FMT.int},
+          {h:'Date',w:15,fmt:FMT.date,align:'center'},
+          {h:'Partner',w:26},
+          {h:'Amount (AED)',w:18,fmt:FMT.aed,align:'right',total:true},
+          {h:'Notes',w:50,wrap:true}
+        ],rows);
+      }
+
+      // ── Cash OUT ──
+      if(pdfSections.cfOut){
+        const rows=a.filteredCF.filter(r=>r.type==='out').slice().sort((x,y)=>(x.sn||0)-(y.sn||0)).map(r=>{
+          const used=getLinkedTotal(db,r.id),zmw=r.zmwEquiv||0;
+          return [r.sn||'',toDate(r.exchangeDate),r.amountAED||0,r.exchRate||null,zmw,used,zmw-used,r.notes||''];
+        });
+        dataSheet('Cash Out','Cash Flow  |  Funds Sent and Budget Utilization',[
+          {h:'SN',w:7,align:'center',fmt:FMT.int},
+          {h:'Date',w:15,fmt:FMT.date,align:'center'},
+          {h:'Amount (AED)',w:16,fmt:FMT.aed,align:'right',total:true},
+          {h:'Rate',w:10,fmt:FMT.rate,align:'right'},
+          {h:'Budget (ZMW)',w:16,fmt:FMT.zmw,align:'right',total:true},
+          {h:'Spent (ZMW)',w:16,fmt:FMT.zmw,align:'right',total:true},
+          {h:'Remaining (ZMW)',w:17,fmt:FMT.signed,align:'right',total:true},
+          {h:'Notes',w:60,wrap:true}
+        ],rows);
+      }
+
+      // ── Expenses ──
+      if(pdfSections.expenses){
+        const sorted=a.filteredExp.slice().sort((x,y)=>String(x.date).localeCompare(String(y.date))||(x.id||0)-(y.id||0));
+        const rows=sorted.map((r,i)=>{
+          const ids=r.linkedCfIds&&r.linkedCfIds.length?r.linkedCfIds:(r.linkedCfId?[r.linkedCfId]:[]);
+          const links=ids.map(id=>{const c=db.cashflow.find(x=>x.id===id);return c?'#'+c.sn:''}).filter(Boolean).join(', ');
+          return [i+1,toDate(r.date),r.paidTo||'',r.category||'',r.purpose||'',r.amount||0,links||'Unlinked'];
+        });
+        dataSheet('Expenses','Expenses  |  Detailed Register',[
+          {h:'#',w:7,align:'center',fmt:FMT.int},
+          {h:'Date',w:15,fmt:FMT.date,align:'center'},
+          {h:'Paid To',w:20},
+          {h:'Category',w:24},
+          {h:'Purpose',w:70,wrap:true},
+          {h:'Amount (ZMW)',w:17,fmt:FMT.zmw,align:'right',total:true},
+          {h:'Linked Cash Out',w:16,align:'center'}
+        ],rows);
+      }
+
+      try{
+        const buf=await wb.xlsx.writeBuffer();
+        const blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+        const url=URL.createObjectURL(blob);
+        const el=document.createElement('a');el.href=url;el.download='Farm_Report_'+new Date().toISOString().slice(0,10)+'.xlsx';
+        document.body.appendChild(el);el.click();el.remove();setTimeout(()=>URL.revokeObjectURL(url),2000);
+        toast('📊 Excel Downloaded!');
+      }catch(err){console.error(err);toast('Excel export failed')}
     }
 
     // ═══════════════════════════════════════════════════════════════════════
     // PDF GENERATION
     // ═══════════════════════════════════════════════════════════════════════
     function generatePDF(){
-  const a=analytics(db,filters);
-  const rawUtil = a.totalIn > 0 ? (a.totalOut / a.totalIn) * 100 : 0;
-  const util = (rawUtil > 99.8 && rawUtil < 100) ? '99.99' : rawUtil.toFixed(1);
-  const today=new Date().toLocaleDateString('en-US',{year:'numeric',month:'long',day:'numeric'});
-  const fStr=filters.from||filters.to||filters.person||(filters.type!=='all')?`${filters.from||'start'} to ${filters.to||'now'}`:'All records';
+      if(!window.jspdf||!window.jspdf.jsPDF){toast('PDF library failed to load. Check your connection and retry.');return}
+      if(!pdfSections.summary&&!pdfSections.cfIn&&!pdfSections.cfOut&&!pdfSections.expenses){toast('Select at least one section');return}
+      const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
+      if(typeof doc.autoTable!=='function'){toast('PDF table plugin failed to load. Check your connection and retry.');return}
+      const a=analytics(db,filters);
+      const PW=doc.internal.pageSize.getWidth(),PH=doc.internal.pageSize.getHeight();
+      const ML=10,MR=10,TOP=16,BOT=16,CW=PW-ML-MR;
+      const INK=[17,24,39],MUTED=[107,114,128],LINE=[229,231,235],DARK=[19,26,34],GREEN=[16,185,129],GDK=[5,150,105],RED=[220,38,38],AMBER=[217,119,6],BAND=[249,250,251],SOFT=[243,244,246];
+      const clean=s=>String(s==null?'':s).replace(/[\u2018\u2019]/g,"'").replace(/[\u201C\u201D]/g,'"').replace(/[\u2013\u2014]/g,'-').replace(/\u2022/g,'-').replace(/\u2026/g,'...').replace(/[^\x20-\x7E\xA0-\xFF\n]/g,'').replace(/\s+/g,' ').trim();
+      const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+      const fd=s=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(s||'');return m?m[3]+' '+MON[+m[2]-1]+' '+m[1]:(s||'-')};
+      const today=new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+      const filterText=[
+        (filters.from||filters.to)?'Period: '+(filters.from?fd(filters.from):'start')+' to '+(filters.to?fd(filters.to):'date'):'Period: All dates',
+        'Recipient: '+(filters.person||'All'),
+        'Type: '+(filters.type==='in'?'Cash IN only':filters.type==='out'?'Cash OUT only':'All')
+      ].join('   |   ');
+      const rawUtil=a.totalIn>0?(a.totalOut/a.totalIn)*100:0;
+      const util=(rawUtil>99.8&&rawUtil<100)?'99.99':rawUtil.toFixed(1);
 
-  // Table Flow CSS
-  let h='<div style="font-family:Arial,sans-serif;color:#111;background:#fff;width:100%;">';
-  h+='<style>table { page-break-inside: auto; } tr { page-break-inside: avoid; page-break-after: auto; } thead { display: table-header-group; }</style>';
-  
-  h+='<div style="background:#131A22;padding:16px 22px;border-bottom:3px solid #10b981;">';
-  h+='<div style="font-size:8px;color:#888;text-transform:uppercase;letter-spacing:1px;">Financial Report</div>';
-  h+='<div style="font-size:18px;font-weight:900;color:#fff;margin-top:2px;">Crops Farming Cashflow</div>';
-  h+='<div style="font-size:9px;color:#aaa;margin-top:3px;">Generated: <span style="color:#10b981;">'+today+'</span> | '+fStr+'</div>';
-  h+='</div><div style="padding:14px 22px;">';
+      // ── Cover banner (first page only) ──
+      doc.setFillColor(...DARK);doc.rect(0,0,PW,26,'F');
+      doc.setFillColor(...GREEN);doc.rect(0,26,PW,0.8,'F');
+      doc.setFont('helvetica','normal');doc.setFontSize(7);doc.setTextColor(150,150,150);doc.text('FINANCIAL REPORT',ML,9);
+      doc.setFont('helvetica','bold');doc.setFontSize(16);doc.setTextColor(255,255,255);doc.text('Crops Farming Cashflow',ML,16.5);
+      doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(170,170,170);
+      doc.text('Generated: ',ML,22.5);const gw=doc.getTextWidth('Generated: ');
+      doc.setTextColor(...GREEN);doc.text(today,ML+gw,22.5);const dw=doc.getTextWidth(today);
+      doc.setTextColor(170,170,170);doc.text('   |   '+filterText,ML+gw+dw,22.5);
+      let y=34;
 
-  if(pdfSections.summary){
-    h+='<div style="font-size:12px;font-weight:800;margin:12px 0 6px;border-bottom:2px solid #e5e7eb;padding-bottom:4px;">Executive Summary</div>';
-    
-    h+='<table style="width:100%;border-collapse:collapse;margin-bottom:10px;"><tr>';
-    h+='<td style="padding:8px;text-align:center;background:#f0fdf4;border:1px solid #e5e7eb;width:25%;"><div style="font-size:7px;color:#666;font-weight:700;">FUNDED</div><div style="font-size:12px;font-weight:900;color:#059669;margin-top:2px;">AED '+fmt(a.totalIn)+'</div></td>';
-    h+='<td style="padding:8px;text-align:center;background:#fff7ed;border:1px solid #e5e7eb;width:25%;"><div style="font-size:7px;color:#666;font-weight:700;">SPENT</div><div style="font-size:12px;font-weight:900;color:#d97706;margin-top:2px;">AED '+fmt(a.totalOut)+'</div></td>';
-    h+='<td style="padding:8px;text-align:center;background:'+(a.balance>=0?'#f0fdf4':'#fef2f2')+';border:1px solid #e5e7eb;width:25%;"><div style="font-size:7px;color:#666;font-weight:700;">BALANCE</div><div style="font-size:12px;font-weight:900;color:'+(a.balance>=0?'#059669':'#dc2626')+';margin-top:2px;">AED '+fmt(a.balance)+'</div></td>';
-    h+='<td style="padding:8px;text-align:center;background:#eff6ff;border:1px solid #e5e7eb;width:25%;"><div style="font-size:7px;color:#666;font-weight:700;">EXPENSES</div><div style="font-size:12px;font-weight:900;color:#2563eb;margin-top:2px;">K '+fmtI(a.totalExp)+'</div></td>';
-    h+='</tr></table>';
-    
-    h+='<table style="width:100%;border-collapse:collapse;margin-bottom:12px;"><tr>';
-    h+='<td style="padding:7px;background:#f9fafb;border:1px solid #e5e7eb;"><div style="font-size:7px;color:#666;font-weight:700;">UTILIZATION</div><div style="font-size:13px;font-weight:900;">'+util+'%</div></td>';
-    h+='<td style="padding:7px;background:#f9fafb;border:1px solid #e5e7eb;"><div style="font-size:7px;color:#666;font-weight:700;">AVG RATE</div><div style="font-size:13px;font-weight:900;">'+a.avgRate.toFixed(2)+'</div></td>';
-    h+='<td style="padding:7px;background:#f9fafb;border:1px solid #e5e7eb;"><div style="font-size:7px;color:#666;font-weight:700;">LINKED</div><div style="font-size:13px;font-weight:900;">'+a.linkedExp.length+'/'+a.expCount+'</div></td>';
-    h+='</tr></table>';
+      const ensure=h=>{if(y+h>PH-BOT){doc.addPage();y=TOP+4}};
+      const section=(title,color)=>{
+        ensure(34);
+        doc.setFont('helvetica','bold');doc.setFontSize(11);doc.setTextColor(...INK);doc.text(title,ML,y);
+        doc.setDrawColor(...(color||LINE));doc.setLineWidth(0.6);doc.line(ML,y+1.8,PW-MR,y+1.8);
+        y+=6;
+      };
+      const base={
+        theme:'plain',
+        margin:{top:TOP+4,left:ML,right:MR,bottom:BOT},
+        styles:{font:'helvetica',fontSize:8,textColor:INK,cellPadding:{top:1.7,bottom:1.7,left:2,right:2},lineColor:LINE,lineWidth:{bottom:0.1},overflow:'linebreak',valign:'top'},
+        headStyles:{fontStyle:'bold',fontSize:7.5,textColor:255,valign:'middle',lineWidth:0},
+        footStyles:{fontStyle:'bold',fillColor:[229,231,235],textColor:INK,lineWidth:0,valign:'middle'},
+        alternateRowStyles:{fillColor:BAND},
+        showHead:'everyPage',showFoot:'lastPage',rowPageBreak:'avoid'
+      };
+      const table=(opts)=>{
+        doc.autoTable(Object.assign({},base,opts,{startY:y,styles:Object.assign({},base.styles,opts.styles||{}),headStyles:Object.assign({},base.headStyles,opts.headStyles||{})}));
+        y=doc.lastAutoTable.finalY+8;
+      };
+      const empty=()=>{doc.setFont('helvetica','italic');doc.setFontSize(9);doc.setTextColor(...MUTED);doc.text('No records for the selected filters.',ML,y+2);y+=10};
+      const card=(x,w,label,value,color,fill)=>{
+        doc.setFillColor(...fill);doc.setDrawColor(...LINE);doc.setLineWidth(0.2);doc.roundedRect(x,y,w,15,1.2,1.2,'FD');
+        doc.setFont('helvetica','bold');doc.setFontSize(6.5);doc.setTextColor(...MUTED);doc.text(label,x+3,y+5);
+        doc.setFontSize(10.5);doc.setTextColor(...color);doc.text(value,x+3,y+11.5);
+      };
 
-    const partnerTotals = {};
-    a.filteredCF.filter(r => r.type === 'in').forEach(r => {
-      const p = r.partner || 'Unknown';
-      partnerTotals[p] = (partnerTotals[p] || 0) + r.amountAED;
-    });
-    const partnerShares = Object.entries(partnerTotals).map(([p, amt]) => {
-      return { partner: p, amount: amt, pct: a.totalIn > 0 ? ((amt / a.totalIn) * 100).toFixed(1) : 0 };
-    }).sort((x, y) => y.amount - x.amount);
+      // ── Executive summary ──
+      if(pdfSections.summary){
+        section('Executive Summary');
+        const g=3,w4=(CW-3*g)/4;
+        card(ML,w4,'FUNDED','AED '+fmt(a.totalIn),GDK,[240,253,244]);
+        card(ML+(w4+g),w4,'SPENT','AED '+fmt(a.totalOut),AMBER,[255,247,237]);
+        card(ML+2*(w4+g),w4,'BALANCE','AED '+fmt(a.balance),a.balance>=0?GDK:RED,a.balance>=0?[240,253,244]:[254,242,242]);
+        card(ML+3*(w4+g),w4,'EXPENSES','K '+fmtI(a.totalExp),[37,99,235],[239,246,255]);
+        y+=18;
+        const w3=(CW-2*g)/3;
+        card(ML,w3,'UTILIZATION',util+'%',INK,BAND);
+        card(ML+(w3+g),w3,'AVG EXCHANGE RATE',a.avgRate.toFixed(2),INK,BAND);
+        card(ML+2*(w3+g),w3,'EXPENSES LINKED',a.linkedExp.length+' of '+a.expCount,INK,BAND);
+        y+=23;
 
-    if(partnerShares.length > 0) {
-      h+='<div style="font-size:9px;font-weight:800;color:#666;margin:0 0 4px;text-transform:uppercase;">Partner Share Summary</div>';
-      h+='<table style="width:100%;border-collapse:collapse;font-size:9px;margin-bottom:10px;">';
-      h+='<thead><tr style="background:#f3f4f6;color:#444;border:1px solid #e5e7eb;">';
-      h+='<th style="padding:5px;text-align:left;width:50%;">Partner Name</th>';
-      h+='<th style="padding:5px;text-align:right;width:30%;">Total Contributed (AED)</th>';
-      h+='<th style="padding:5px;text-align:right;width:20%;">Equity / Share</th>';
-      h+='</tr></thead><tbody>';
-      
-      partnerShares.forEach((ps) => {
-        h+='<tr style="border-bottom:1px solid #e5e7eb;border-left:1px solid #e5e7eb;border-right:1px solid #e5e7eb;">';
-        h+='<td style="padding:5px;font-weight:700;">'+ps.partner+'</td>';
-        h+='<td style="padding:5px;text-align:right;color:#059669;font-weight:700;">'+fmt(ps.amount)+'</td>';
-        h+='<td style="padding:5px;text-align:right;font-weight:900;">'+ps.pct+'%</td>';
-        h+='</tr>';
-      });
-      h+='</tbody></table>';
-    }
-  }
-
-  if(pdfSections.cfIn){
-    const rows=a.filteredCF.filter(r=>r.type==='in');
-    h+='<div style="font-size:12px;font-weight:800;margin:14px 0 6px;border-bottom:2px solid #e5e7eb;padding-bottom:4px;">Cash Flow — Funding (IN)</div>';
-    
-    h+='<table style="width:100%;border-collapse:collapse;font-size:9px;"><thead><tr style="background:#059669;color:#fff;">';
-    h+='<th style="padding:5px;text-align:center;width:8%;">SN</th>';
-    h+='<th style="padding:5px;text-align:left;">Partner</th>';
-    h+='<th style="padding:5px;text-align:right;width:20%;">AED</th>';
-    h+='<th style="padding:5px;text-align:center;width:20%;">Transfer Date</th>';
-    h+='<th style="padding:5px;text-align:left;width:30%;">Notes</th></tr></thead><tbody>';
-    
-    rows.forEach((r,i)=>{
-      h+='<tr style="border-bottom:1px solid #f3f4f6;'+(i%2?'background:#fafafa;':'')+'">';
-      h+='<td style="padding:4px 5px;text-align:center;">'+(r.sn||i+1)+'</td>';
-      h+='<td style="padding:4px 5px;text-align:left;font-weight:600;">'+(r.partner||'-')+'</td>';
-      h+='<td style="padding:4px 5px;text-align:right;font-weight:700;color:#059669;">'+fmt(r.amountAED)+'</td>';
-      h+='<td style="padding:4px 5px;text-align:center;color:#666;">'+(r.transferDate||'-')+'</td>';
-      h+='<td style="padding:4px 5px;text-align:left;color:#555;">'+(r.notes||'-')+'</td></tr>';
-    });
-    
-    // Totals for CF In
-    if(rows.length) {
-      const totalInAED = rows.reduce((s,r) => s + (r.amountAED || 0), 0);
-      h+='<tr style="background:#e5e7eb;font-weight:800;border-top:2px solid #d1d5db;">';
-      h+='<td colspan="2" style="padding:6px 5px;text-align:right;color:#374151;">TOTAL FUNDING:</td>';
-      h+='<td style="padding:6px 5px;text-align:right;color:#059669;font-size:10px;">AED '+fmt(totalInAED)+'</td>';
-      h+='<td colspan="2"></td></tr>';
-    } else {
-      h+='<tr><td colspan="5" style="padding:8px;text-align:center;color:#888;">No records</td></tr>';
-    }
-    h+='</tbody></table>';
-  }
-
-  if(pdfSections.cfOut){
-    const rows=a.filteredCF.filter(r=>r.type==='out');
-    h+='<div style="font-size:12px;font-weight:800;margin:14px 0 6px;border-bottom:2px solid #e5e7eb;padding-bottom:4px;">Cash Flow — Expenditures (OUT)</div>';
-    
-    // Adjusted column widths to fit the new "Remaining" column (total 100%)
-    h+='<table style="width:100%;border-collapse:collapse;font-size:9px;"><thead><tr style="background:#dc2626;color:#fff;">';
-    h+='<th style="padding:5px;text-align:center;width:5%;">SN</th>';
-    h+='<th style="padding:5px;text-align:right;width:12%;">AED</th>';
-    h+='<th style="padding:5px;text-align:center;width:10%;">Date</th>';
-    h+='<th style="padding:5px;text-align:center;width:8%;">Rate</th>';
-    h+='<th style="padding:5px;text-align:right;width:13%;">ZMW Budget</th>';
-    h+='<th style="padding:5px;text-align:right;width:13%;">Used</th>';
-    h+='<th style="padding:5px;text-align:right;width:13%;">Remaining</th>';
-    h+='<th style="padding:5px;text-align:left;width:26%;">Notes</th></tr></thead><tbody>';
-    
-    let totalZmwEquiv = 0;
-    let totalUsed = 0;
-    let totalRemaining = 0; // Track the total remaining balance
-
-    rows.forEach((r,i)=>{
-      const used=getLinkedTotal(db,r.id);
-      const remaining = (r.zmwEquiv || 0) - used; // Calculate pending balance
-      
-      totalZmwEquiv += (r.zmwEquiv || 0);
-      totalUsed += used;
-      totalRemaining += remaining;
-
-      h+='<tr style="border-bottom:1px solid #f3f4f6;'+(i%2?'background:#fafafa;':'')+'">';
-      h+='<td style="padding:4px 5px;text-align:center;">'+(r.sn||i+1)+'</td>';
-      h+='<td style="padding:4px 5px;text-align:right;font-weight:700;">'+fmt(r.amountAED)+'</td>';
-      h+='<td style="padding:4px 5px;text-align:center;color:#666;">'+(r.exchangeDate||'-')+'</td>';
-      h+='<td style="padding:4px 5px;text-align:center;color:#7c3aed;font-weight:600;">'+(r.exchRate||'-')+'</td>';
-      h+='<td style="padding:4px 5px;text-align:right;font-weight:700;color:#d97706;">'+(r.zmwEquiv?fmtI(r.zmwEquiv):'-')+'</td>';
-      h+='<td style="padding:4px 5px;text-align:right;font-weight:700;color:'+(used>(r.zmwEquiv||0)?'#dc2626':'#059669')+';">'+fmtI(used)+'</td>';
-      // Add the remaining column (red if negative, otherwise standard gray)
-      h+='<td style="padding:4px 5px;text-align:right;font-weight:700;color:'+(remaining<0?'#dc2626':'#6b7280')+';">'+fmtI(remaining)+'</td>';
-      h+='<td style="padding:4px 5px;text-align:left;color:#555;">'+(r.notes||'-')+'</td></tr>';
-    });
-
-    // Totals for CF Out
-    if(rows.length) {
-      const totalOutAED = rows.reduce((s,r) => s + (r.amountAED || 0), 0);
-      h+='<tr style="background:#e5e7eb;font-weight:800;border-top:2px solid #d1d5db;">';
-      h+='<td style="padding:6px 5px;text-align:center;color:#374151;">TOT:</td>';
-      h+='<td style="padding:6px 5px;text-align:right;color:#dc2626;font-size:10px;">'+fmt(totalOutAED)+'</td>';
-      h+='<td colspan="2"></td>';
-      h+='<td style="padding:6px 5px;text-align:right;color:#d97706;font-size:10px;">'+fmtI(totalZmwEquiv)+'</td>';
-      h+='<td style="padding:6px 5px;text-align:right;color:#059669;font-size:10px;">'+fmtI(totalUsed)+'</td>';
-      // Add the total remaining amount to the footer
-      h+='<td style="padding:6px 5px;text-align:right;color:'+(totalRemaining<0?'#dc2626':'#374151')+';font-size:10px;">'+fmtI(totalRemaining)+'</td>';
-      h+='<td></td></tr>';
-    } else {
-      h+='<tr><td colspan="8" style="padding:8px;text-align:center;color:#888;">No records</td></tr>';
-    }
-    h+='</tbody></table>';
-  }
-
-  if(pdfSections.expenses){
-    h+='<div style="font-size:12px;font-weight:800;margin:14px 0 6px;border-bottom:2px solid #e5e7eb;padding-bottom:4px;">Expense Detail</div>';
-    
-    h+='<table style="width:100%;border-collapse:collapse;font-size:9px;"><thead><tr style="background:#131A22;color:#fff;">';
-    h+='<th style="padding:5px;text-align:center;width:6%;">#</th>';
-    h+='<th style="padding:5px;text-align:center;width:14%;">Date</th>';
-    h+='<th style="padding:5px;text-align:right;width:20%;">Amount</th>';
-    h+='<th style="padding:5px;text-align:left;width:15%;">Paid To</th>';
-    h+='<th style="padding:5px;text-align:left;width:25%;">Purpose</th>';
-    h+='<th style="padding:5px;text-align:center;width:20%;">Linked CF</th></tr></thead><tbody>';
-    
-    a.filteredExp.forEach((r,i)=>{
-      const cfIds = r.linkedCfIds || (r.linkedCfId ? [r.linkedCfId] : []);
-      const linkLabels = cfIds.map(id => {
-        const c = db.cashflow.find(x => x.id === id);
-        return c ? '#' + c.sn : '';
-      }).filter(Boolean).join(', ');
-
-      h+='<tr style="border-bottom:1px solid #f3f4f6;'+(i%2?'background:#fafafa;':'')+'">';
-      h+='<td style="padding:4px 5px;text-align:center;">'+(i+1)+'</td>';
-      h+='<td style="padding:4px 5px;text-align:center;">'+r.date+'</td>';
-      h+='<td style="padding:4px 5px;text-align:right;font-weight:700;color:#059669;">K '+fmtI(r.amount)+'</td>';
-      h+='<td style="padding:4px 5px;text-align:left;font-weight:600;">'+r.paidTo+'</td>';
-      h+='<td style="padding:4px 5px;text-align:left;color:#555;">'+r.purpose+'</td>';
-      h+='<td style="padding:4px 5px;text-align:center;color:#666;">'+(linkLabels ? linkLabels : '—')+'</td></tr>';
-    });
-    
-    // Totals for Expenses
-    if(a.filteredExp.length) {
-      const totalExpAmount = a.filteredExp.reduce((s,r) => s + (r.amount || 0), 0);
-      h+='<tr style="background:#e5e7eb;font-weight:800;border-top:2px solid #d1d5db;">';
-      h+='<td colspan="2" style="padding:6px 5px;text-align:right;color:#374151;">TOTAL EXPENSES:</td>';
-      h+='<td style="padding:6px 5px;text-align:right;color:#059669;font-size:10px;">K '+fmtI(totalExpAmount)+'</td>';
-      h+='<td colspan="3"></td></tr>';
-    } else {
-      h+='<tr><td colspan="6" style="padding:8px;text-align:center;color:#888;">No records</td></tr>';
-    }
-    h+='</tbody></table>';
-  }
-
-  // NOTE: The HTML footer div has been completely removed here.
-  h+='</div></div>';
-
-  toast('⏳ Generating PDF...');
-
-  setTimeout(() => {
-    const opt = {
-      margin: [10, 6, 15, 6], // Increased bottom margin to 15mm to make room for the pinned footer
-      filename: 'Farm_Report_' + new Date().toISOString().slice(0, 10) + '.pdf',
-      image: { type: 'jpeg', quality: 0.98 },
-      html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false },
-      jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-      pagebreak: { mode: ['css', 'legacy'], avoid: ['tr'] }
-    };
-
-    html2pdf().set(opt).from(h).toPdf().get('pdf').then(function (pdf) {
-      const totalPages = pdf.internal.getNumberOfPages();
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      
-      for (let i = 1; i <= totalPages; i++) {
-        pdf.setPage(i);
-        
-        // --- DRAW CUSTOM PINNED FOOTER ---
-        const footerHeight = 10; 
-        const footerY = pageHeight - footerHeight;
-
-        // 1. Draw Background Rectangle (#131A22)
-        pdf.setFillColor(19, 26, 34);
-        pdf.rect(0, footerY, pageWidth, footerHeight, 'F');
-        
-        // 2. Draw Top Accent Line (#10b981)
-        pdf.setDrawColor(16, 185, 129);
-        pdf.setLineWidth(0.5);
-        pdf.line(0, footerY, pageWidth, footerY);
-
-        // 3. Add Left Text: "Crops Farming - Confidential"
-        pdf.setFontSize(8);
-        pdf.setTextColor(136, 136, 136); // #888
-        pdf.text('Crops Farming - ', 10, footerY + 6);
-        
-        const textWidth = pdf.getTextWidth('Crops Farming - ');
-        pdf.setTextColor(16, 185, 129); // #10b981
-        pdf.text('Confidential', 10 + textWidth, footerY + 6);
-
-        // 4. Add Right Text: Date & Pagination
-        pdf.setTextColor(136, 136, 136); // #888
-        const rightText = today + '   |   Page ' + i + ' of ' + totalPages;
-        pdf.text(rightText, pageWidth - 10, footerY + 6, { align: 'right' });
+        const pt={};a.filteredCF.filter(r=>r.type==='in').forEach(r=>{const p=clean(r.partner)||'Unknown';pt[p]=(pt[p]||0)+r.amountAED});
+        const shares=Object.entries(pt).sort((x,z)=>z[1]-x[1]);
+        if(shares.length){
+          const tot=shares.reduce((s,x)=>s+x[1],0);
+          doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(...INK);ensure(30);doc.text('Partner Contributions',ML,y);y+=3;
+          table({
+            head:[['Partner','Total Contributed (AED)','Share']],
+            body:shares.map(([p,v])=>[p,fmt(v),(a.totalIn>0?(v/a.totalIn*100).toFixed(1):'0.0')+'%']),
+            foot:[['Total',fmt(tot),'100.0%']],
+            headStyles:{fillColor:SOFT,textColor:INK},
+            columnStyles:{0:{fontStyle:'bold'},1:{halign:'right',textColor:GDK,fontStyle:'bold'},2:{halign:'right',cellWidth:24}},
+            didParseCell:d=>{if(d.section!=='body'&&d.column.index>0)d.cell.styles.halign='right'}
+          });
+        }
+        const cats={};a.filteredExp.forEach(e=>{const k=clean(e.category)||'Uncategorized';(cats[k]=cats[k]||{amt:0,n:0});cats[k].amt+=e.amount||0;cats[k].n++});
+        const cl=Object.entries(cats).sort((x,z)=>z[1].amt-x[1].amt);
+        if(cl.length){
+          const tot=cl.reduce((s,x)=>s+x[1].amt,0);
+          ensure(30);doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(...INK);doc.text('Expenses by Category',ML,y);y+=3;
+          table({
+            head:[['Category','Amount (ZMW)','% of Total','Items']],
+            body:cl.map(([k,v])=>[k,fmt(v.amt),(tot?(v.amt/tot*100).toFixed(1):'0.0')+'%',String(v.n)]),
+            foot:[['Total',fmt(tot),'100.0%',String(cl.reduce((s,x)=>s+x[1].n,0))]],
+            headStyles:{fillColor:SOFT,textColor:INK},
+            columnStyles:{0:{fontStyle:'bold'},1:{halign:'right'},2:{halign:'right',cellWidth:24},3:{halign:'right',cellWidth:18}},
+            didParseCell:d=>{if(d.section!=='body'&&d.column.index>0)d.cell.styles.halign='right'}
+          });
+        }
       }
-    }).save().then(() => {
-      toast('📄 PDF Downloaded!');
-    }).catch(e => {
-      console.error(e);
-      toast('PDF failed - check console');
-    });
-  }, 300);
-}
+
+      // ── Cash flow IN ──
+      if(pdfSections.cfIn){
+        const rows=a.filteredCF.filter(r=>r.type==='in').slice().sort((x,z)=>(x.sn||0)-(z.sn||0));
+        section('Cash Flow: Funding (IN)',GDK);
+        if(!rows.length)empty();else{
+          table({
+            head:[['SN','Partner','Amount (AED)','Transfer Date','Notes']],
+            body:rows.map((r,i)=>[String(r.sn||i+1),clean(r.partner)||'-',fmt(r.amountAED),fd(r.transferDate),clean(r.notes)||'-']),
+            foot:[[{content:'TOTAL FUNDING',colSpan:2,styles:{halign:'right'}},'AED '+fmt(rows.reduce((s,r)=>s+(r.amountAED||0),0)),'','']],
+            headStyles:{fillColor:GDK},
+            columnStyles:{0:{halign:'center',cellWidth:12},1:{fontStyle:'bold',cellWidth:46},2:{halign:'right',cellWidth:32,fontStyle:'bold',textColor:GDK},3:{halign:'center',cellWidth:28},4:{cellWidth:'auto',textColor:[85,85,85]}},
+            didParseCell:d=>{if(d.section!=='body'&&[0,3].includes(d.column.index)&&d.cell.colSpan===1)d.cell.styles.halign='center';if(d.section!=='body'&&d.column.index===2)d.cell.styles.halign='right'}
+          });
+        }
+      }
+
+      // ── Cash flow OUT ──
+      if(pdfSections.cfOut){
+        const rows=a.filteredCF.filter(r=>r.type==='out').slice().sort((x,z)=>(x.sn||0)-(z.sn||0));
+        section('Cash Flow: Expenditures (OUT)',RED);
+        if(!rows.length)empty();else{
+          let tA=0,tB=0,tU=0;
+          const body=rows.map((r,i)=>{const used=getLinkedTotal(db,r.id),b=r.zmwEquiv||0;tA+=r.amountAED||0;tB+=b;tU+=used;
+            return [String(r.sn||i+1),fmt(r.amountAED),fd(r.exchangeDate),r.exchRate?String(r.exchRate):'-',b?fmtI(b):'-',fmtI(used),fmtI(b-used),clean(r.notes)||'-']});
+          table({
+            head:[['SN','AED','Date','Rate','ZMW Budget','Used','Remaining','Notes']],
+            body,
+            foot:[['TOTAL',fmt(tA),'','',fmtI(tB),fmtI(tU),fmtI(tB-tU),'']],
+            headStyles:{fillColor:RED},
+            columnStyles:{0:{halign:'center',cellWidth:11},1:{halign:'right',cellWidth:21,fontStyle:'bold'},2:{halign:'center',cellWidth:21},3:{halign:'center',cellWidth:13,textColor:[124,58,237]},4:{halign:'right',cellWidth:21,textColor:AMBER,fontStyle:'bold'},5:{halign:'right',cellWidth:18,fontStyle:'bold'},6:{halign:'right',cellWidth:20,fontStyle:'bold'},7:{cellWidth:'auto',textColor:[85,85,85]}},
+            didParseCell:d=>{
+              const i=d.column.index;
+              if(d.section!=='body'){if([1,4,5,6].includes(i))d.cell.styles.halign='right';if([0,2,3].includes(i))d.cell.styles.halign='center';return}
+              if(i===5||i===6){const r=rows[d.row.index],b=r.zmwEquiv||0,used=getLinkedTotal(db,r.id);
+                if(i===5)d.cell.styles.textColor=used>b?RED:GDK;
+                if(i===6)d.cell.styles.textColor=(b-used)<0?RED:MUTED}
+            }
+          });
+        }
+      }
+
+      // ── Expenses ──
+      if(pdfSections.expenses){
+        const rows=a.filteredExp.slice().sort((x,z)=>String(x.date).localeCompare(String(z.date))||(x.id||0)-(z.id||0));
+        section('Expense Detail',DARK);
+        if(!rows.length)empty();else{
+          table({
+            head:[['#','Date','Amount','Paid To','Category','Purpose']],
+            body:rows.map((r,i)=>[String(i+1),fd(r.date),'K '+fmtI(r.amount),clean(r.paidTo)||'-',clean(r.category)||'-',clean(r.purpose)||'-']),
+            foot:[[{content:'TOTAL EXPENSES',colSpan:2,styles:{halign:'right'}},'K '+fmtI(rows.reduce((s,r)=>s+(r.amount||0),0)),'','','']],
+            headStyles:{fillColor:DARK},
+            columnStyles:{0:{halign:'center',cellWidth:10},1:{halign:'center',cellWidth:22},2:{halign:'right',cellWidth:24,fontStyle:'bold',textColor:GDK},3:{fontStyle:'bold',cellWidth:28},4:{cellWidth:30},5:{cellWidth:'auto',textColor:[85,85,85]}},
+            didParseCell:d=>{if(d.section!=='body'){if(d.column.index===0||(d.column.index===1&&d.cell.colSpan===1))d.cell.styles.halign='center';if(d.column.index===2)d.cell.styles.halign='right'}}
+          });
+        }
+      }
+
+      // ── Running header (pages 2+) and footer (all pages) ──
+      const total=doc.internal.getNumberOfPages();
+      for(let i=1;i<=total;i++){
+        doc.setPage(i);
+        if(i>1){
+          doc.setFont('helvetica','bold');doc.setFontSize(7.5);doc.setTextColor(...GDK);doc.text('Crops Farming Cashflow',ML,9);
+          doc.setFont('helvetica','normal');doc.setTextColor(...MUTED);doc.text('Financial Report   |   '+today,PW-MR,9,{align:'right'});
+          doc.setDrawColor(...LINE);doc.setLineWidth(0.3);doc.line(ML,11.5,PW-MR,11.5);
+        }
+        const fy=PH-10;
+        doc.setFillColor(...DARK);doc.rect(0,fy,PW,10,'F');
+        doc.setDrawColor(...GREEN);doc.setLineWidth(0.5);doc.line(0,fy,PW,fy);
+        doc.setFont('helvetica','normal');doc.setFontSize(8);doc.setTextColor(136,136,136);doc.text('Crops Farming - ',ML,fy+6);
+        const tw=doc.getTextWidth('Crops Farming - ');doc.setTextColor(...GREEN);doc.text('Confidential',ML+tw,fy+6);
+        doc.setTextColor(136,136,136);doc.text(today+'   |   Page '+i+' of '+total,PW-MR,fy+6,{align:'right'});
+      }
+      try{doc.save('Farm_Report_'+new Date().toISOString().slice(0,10)+'.pdf');toast('📄 PDF Downloaded!')}
+      catch(e){console.error(e);toast('PDF failed - check console')}
+    }
 
     // ═══════════════════════════════════════════════════════════════════════
     // AUTH & LOGIN
