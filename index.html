@@ -280,6 +280,12 @@
     .receipt-import-btn{padding:8px 12px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:10px;font-weight:700;white-space:nowrap}
     .receipt-import-btn:hover{border-color:var(--accent);color:var(--accent)}
 
+    /* ═══ SEARCH + ROW FLASH ═══ */
+    .flash{animation:flashRow 2.2s ease-out}
+    @keyframes flashRow{0%{background:color-mix(in srgb,var(--accent) 32%,transparent)}100%{background:transparent}}
+    .gs-row:hover{background:var(--surface2)}
+    @media(max-width:768px){.gs-bar{padding:8px 12px!important}.gs-hint{display:none!important}}
+
     /* ═══ MOBILE RESPONSIVE ═══ */
     @media(max-width:768px){
       .app-nav{padding:0 12px!important}
@@ -515,7 +521,7 @@
 
     function fmt(n) { return (n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
     function fmtI(n) { return (n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }
-    function render() { db = getDB(); document.getElementById('app').innerHTML = nav() + content(); document.getElementById('modal-root').innerHTML = '' }
+    function render() { if (typeof gsClose === 'function') gsClose(); db = getDB(); document.getElementById('app').innerHTML = nav() + content(); document.getElementById('modal-root').innerHTML = '' }
     function go(t) { tab = t; render() }
     const inputS = 'width:100%;padding:9px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;';
     function fld(l, inp) { return `<div><div style="font-size:10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:5px;">${l}</div>${inp}</div>` }
@@ -581,6 +587,7 @@
     </div>
     <div class="nav-tabs" style="display:flex;gap:3px;">${ts.map(t=>`<button onclick="go('${t.id}')" style="background:${tab===t.id?'var(--accent)':'transparent'};color:${tab===t.id?'#fff':'var(--muted)'};border:none;padding:7px 14px;border-radius:8px;font-size:11px;font-weight:600;display:flex;align-items:center;gap:5px;flex-direction:row;"><span>${t.i}</span><span class="nav-label">${t.l}</span></button>`).join('')}</div>
   </nav>
+  ${searchBar()}
   <!-- Mobile bottom nav -->
   <div class="mobile-nav" style="display:none;position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-top:1px solid var(--border);padding:6px 8px 10px;z-index:100;justify-content:space-around;">
     ${ts.map(t=>`<button onclick="go('${t.id}')" style="background:transparent;border:none;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 8px;border-radius:8px;${tab===t.id?'color:var(--accent);':'color:var(--muted);'}"><span style="font-size:18px;">${t.i}</span><span style="font-size:8px;font-weight:700;">${t.l}</span></button>`).join('')}
@@ -615,6 +622,10 @@
       const burn = recent / winWeeks;
       const runway = burn > 0 ? A.balance / burn : null;
 
+      // Funding position (all-time)
+      const usedPct = A.totalIn > 0 ? A.totalOut / A.totalIn * 100 : 0;
+      const posColor = usedPct > 100 ? 'var(--red)' : usedPct >= 85 ? 'var(--orange)' : 'var(--accent)';
+
       // Attention panel data
       const outRecs = db.cashflow.filter(r => r.type === 'out' && r.zmwEquiv > 0).map(r => { const used = getLinkedTotal(db, r.id); return { r, used, rem: r.zmwEquiv - used } });
       const over = outRecs.filter(x => x.rem < -0.5).sort((x, y) => x.rem - y.rem);
@@ -623,7 +634,7 @@
       const budgetTot = outRecs.reduce((s, x) => s + x.r.zmwEquiv, 0), usedTot = outRecs.reduce((s, x) => s + x.used, 0);
       const issues = over.length + unlinked.length;
       const note = r => escH(String(r.notes || '').slice(0, 34)) || '—';
-      const attCard = (title, count, hot, body) => `<div style="background:var(--surface2);border-radius:10px;padding:14px 16px;"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px;">${title} <span style="color:${hot && count ? 'var(--red)' : 'var(--text)'};">${count}</span></div>${body}</div>`;
+      const attCard = (title, color, body) => `<div style="background:linear-gradient(135deg,color-mix(in srgb,${color} 9%,transparent),transparent 70%),var(--surface2);border:1px solid color-mix(in srgb,${color} 28%,var(--border));border-left:3px solid ${color};border-radius:10px;padding:14px 16px;"><div style="font-size:11px;font-weight:800;color:${color};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px;">${title}</div>${body}</div>`;
       const attRow = (id, left, right, color) => `<div onclick="openCF(${id})" style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:12px;cursor:pointer;"><span style="color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${left}</span><b style="color:${color};white-space:nowrap;">${right}</b></div>`;
       const none = '<div style="font-size:12px;color:var(--muted);">None</div>';
       const more = n => `<div style="font-size:11px;color:var(--muted);padding-top:4px;">+${n} more</div>`;
@@ -634,7 +645,7 @@
       const top = cg.slice(0, 6), rest = cg.slice(6);
       const restTotal = rest.reduce((s, g) => s + g.total, 0);
       const cmax = top.length ? top[0].total : 1;
-      const catRow = (name, total, click) => `<div ${click ? `onclick="${click}"` : ''} style="margin-bottom:14px;cursor:pointer;"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:5px;"><span style="font-size:13px;font-weight:600;">${escH(name)}</span><span style="font-size:13px;white-space:nowrap;"><b>K ${fmtI(total)}</b> <span style="color:var(--muted);font-size:12px;">${(total / ct * 100).toFixed(1)}%</span></span></div><div style="background:var(--surface2);border-radius:3px;height:6px;overflow:hidden;"><div style="background:var(--muted);opacity:0.65;height:100%;width:${(total / (cmax || 1) * 100).toFixed(1)}%;"></div></div></div>`;
+      const catRow = (name, total, click, idx) => `<div ${click ? `onclick="${click}"` : ''} style="margin-bottom:14px;cursor:pointer;"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:5px;"><span style="font-size:13px;font-weight:600;">${escH(name)}</span><span style="font-size:13px;white-space:nowrap;"><b>K ${fmtI(total)}</b> <span style="color:var(--muted);font-size:12px;">${(total / ct * 100).toFixed(1)}%</span></span></div><div style="background:var(--surface2);border-radius:3px;height:7px;overflow:hidden;"><div style="background:${idx < 0 ? 'var(--muted)' : 'var(--accent)'};opacity:${idx < 0 ? 0.55 : Math.max(0.4, 0.95 - idx * 0.11).toFixed(2)};height:100%;width:${(total / (cmax || 1) * 100).toFixed(1)}%;border-radius:3px;"></div></div></div>`;
 
       // Monthly spend: last 12 months of the selected period, skipping empty months at the start
       const byMonth = {};
@@ -650,14 +661,17 @@
       const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
       const maxM = Math.max(1, ...months.map(k => byMonth[k] || 0));
       const peak = months.reduce((p, k) => (byMonth[k] || 0) > (byMonth[p] || 0) ? k : p, months[0] || '');
+      const active = months.filter(k => (byMonth[k] || 0) > 0);
+      const avgM = active.length ? active.reduce((s, k) => s + byMonth[k], 0) / active.length : 0;
       const kfmt = n => n >= 1000 ? Math.round(n / 1000) + 'k' : String(Math.round(n));
       const CH = 190;
-      const chart = months.length ? `<div style="display:flex;gap:8px;height:${CH + 24}px;align-items:flex-end;border-bottom:1px solid var(--border);">${months.map(k => {
+      const chart = months.length ? `<div style="position:relative;display:flex;gap:8px;height:${CH + 24}px;align-items:flex-end;border-bottom:1px solid var(--border);">${avgM > 0 ? `<div style="position:absolute;left:0;right:0;bottom:${Math.round(avgM / maxM * CH)}px;border-top:1px dashed var(--muted);opacity:0.55;pointer-events:none;"><span style="position:absolute;left:0;top:-17px;font-size:11px;color:var(--muted);background:var(--surface);padding-right:4px;">avg K ${kfmt(avgM)}</span></div>` : ''}${months.map(k => {
         const v = byMonth[k] || 0, px = v > 0 ? Math.max(3, Math.round(v / maxM * CH)) : 0, [yy, mm] = k.split('-');
-        return `<div title="${MN[+mm - 1]} ${yy}: K ${fmtI(v)}" style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;"><div style="font-size:11px;color:var(--muted);margin-bottom:4px;height:15px;">${v > 0 ? kfmt(v) : ''}</div><div style="width:100%;max-width:36px;height:${px}px;background:${k === peak ? 'var(--accent)' : 'var(--muted)'};opacity:${k === peak ? 1 : 0.5};border-radius:3px 3px 0 0;"></div></div>`}).join('')}</div>
+        return `<div title="${MN[+mm - 1]} ${yy}: K ${fmtI(v)}" style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;"><div style="font-size:11px;color:var(--muted);margin-bottom:4px;height:15px;">${v > 0 ? kfmt(v) : ''}</div><div style="width:100%;max-width:36px;height:${px}px;background:var(--accent);opacity:${k === peak ? 1 : 0.42};border-radius:3px 3px 0 0;"></div></div>`}).join('')}</div>
         <div style="display:flex;gap:8px;margin-top:8px;">${months.map((k, i) => { const [yy, mm] = k.split('-'); const showYear = i === 0 || mm === '01'; return `<div style="flex:1;min-width:0;text-align:center;font-size:12px;color:var(--muted);line-height:1.3;">${MN[+mm - 1]}${showYear ? `<div style="font-size:11px;opacity:0.7;">${yy}</div>` : ''}</div>` }).join('')}</div>` : '<div style="font-size:12px;color:var(--muted);padding:40px 0;text-align:center;">No expenses in this period.</div>';
 
       const card = 'background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;';
+      const title = t => `<div style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;"><span style="width:3px;height:15px;border-radius:2px;background:var(--accent);"></span>${t}</div>`;
       const rangeOpts = [['all', 'All time'], ['month', 'This month'], ['30', '30 days'], ['90', '90 days']];
       const seg = `<div role="group" aria-label="Date range" style="display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface);">${rangeOpts.map(([v, l], i) => `<button onclick="setDashRange('${v}')" style="border:none;${i ? 'border-left:1px solid var(--border);' : ''}padding:7px 14px;font-size:12px;font-weight:${dashRange === v ? 700 : 500};background:${dashRange === v ? 'var(--surface2)' : 'transparent'};color:${dashRange === v ? 'var(--text)' : 'var(--muted)'};box-shadow:${dashRange === v ? 'inset 0 -2px 0 var(--accent)' : 'none'};">${l}</button>`).join('')}</div>`;
       const rangeLabel = { all: 'All time', month: 'This month', '30': 'Last 30 days', '90': 'Last 90 days' }[dashRange];
@@ -668,42 +682,54 @@
       ${seg}
     </div>
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:22px;">
-      ${kpi('Total Funded', `AED ${fmt(a.totalIn)}`, '', '--text', a.inCount + ' transfers in')}
-      ${kpi('Total Spent', `AED ${fmt(a.totalOut)}`, '', '--text', a.outCount + ' transfers out')}
-      ${kpi('Balance', `AED ${fmt(A.balance)}`, '', A.balance >= 1000 ? '--text' : (A.balance >= 0 ? '--orange' : '--red'), A.balance >= 1000 ? 'All-time' : (A.balance >= 0 ? 'All-time · Low' : 'All-time · Overspent'))}
-      ${kpi('ZMW Expenses', `K ${fmt(a.totalExp)}`, '', '--text', a.expCount + ' payments')}
-      ${kpi('Runway', runway === null ? '—' : `${runway.toFixed(1)} weeks`, '', runway === null ? '--text' : (runway < 4 ? '--red' : runway < 8 ? '--orange' : '--text'), burn > 0 ? `~AED ${fmtI(burn)} per week, last 4 weeks` : 'No recent spending')}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px;">
+      ${kpi('Total Funded', `AED ${fmt(a.totalIn)}`, 'in', '--text', a.inCount + ' transfers in')}
+      ${kpi('Total Spent', `AED ${fmt(a.totalOut)}`, 'out', '--text', a.outCount + ' transfers out')}
+      ${kpi('Balance', `AED ${fmt(A.balance)}`, 'wallet', A.balance >= 1000 ? '--text' : (A.balance >= 0 ? '--orange' : '--red'), A.balance >= 1000 ? 'All-time' : (A.balance >= 0 ? 'All-time · Low' : 'All-time · Overspent'))}
+      ${kpi('ZMW Expenses', `K ${fmt(a.totalExp)}`, 'receipt', '--text', a.expCount + ' payments')}
+      ${kpi('Runway', runway === null ? '—' : `${runway.toFixed(1)} weeks`, 'clock', runway === null ? '--text' : (runway < 4 ? '--red' : runway < 8 ? '--orange' : '--text'), burn > 0 ? `~AED ${fmtI(burn)} per week, last 4 weeks` : 'No recent spending')}
+    </div>
+
+    <div style="${card}padding:14px 20px;margin-bottom:22px;">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);">Funding used (all-time)</span><span style="font-size:13px;"><b style="color:${posColor};">${usedPct.toFixed(1)}%</b> <span style="color:var(--muted);">· AED ${fmtI(A.totalOut)} of AED ${fmtI(A.totalIn)} · AED ${fmtI(A.balance)} remaining</span></span></div>
+      <div style="background:var(--surface2);border-radius:5px;height:9px;overflow:hidden;"><div style="background:${posColor};height:100%;width:${Math.min(100, usedPct).toFixed(1)}%;border-radius:5px;"></div></div>
     </div>
 
     <div style="${card}margin-bottom:22px;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
-        <div style="display:flex;align-items:center;gap:10px;"><span style="width:9px;height:9px;border-radius:50%;background:${issues ? 'var(--red)' : 'var(--accent)'};"></span><div style="font-size:14px;font-weight:700;">${issues ? 'Needs attention' : 'All expenditures reconciled'}</div></div>
+        <div style="display:flex;align-items:center;gap:10px;"><span style="font-size:16px;">${issues ? '⚠️' : '✅'}</span><div style="font-size:14px;font-weight:700;">${issues ? 'Needs attention' : 'All expenditures reconciled'}</div></div>
         <div style="font-size:12px;color:var(--muted);">K ${fmtI(usedTot)} of K ${fmtI(budgetTot)} used${budgetTot ? ` (${(usedTot / budgetTot * 100).toFixed(1)}%)` : ''}</div>
       </div>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
-        ${attCard('Over budget', over.length, true, over.length ? over.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(-x.rem)} over`, 'var(--red)')).join('') + (over.length > 5 ? more(over.length - 5) : '') : none)}
-        ${attCard('Unspent budget', unspent.length, false, unspent.length ? unspent.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(x.rem)} left`, 'var(--text)')).join('') + `<div style="font-size:11px;color:var(--muted);padding-top:4px;">K ${fmtI(unspent.reduce((s, x) => s + x.rem, 0))} across ${unspent.length} receipt${unspent.length === 1 ? '' : 's'}${unspent.length > 5 ? ` · +${unspent.length - 5} more` : ''}</div>` : none)}
-        ${attCard('Unlinked expenses', unlinked.length, true, unlinked.length ? `<div onclick="go('expenses')" style="font-size:12px;color:var(--muted);cursor:pointer;">${unlinked.length} expense${unlinked.length === 1 ? ' has' : 's have'} no funding receipt. <b style="color:var(--accent);">Review</b></div>` : none)}
+        ${attCard(`Over budget (${over.length})`, 'var(--red)', over.length ? over.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(-x.rem)} over`, 'var(--red)')).join('') + (over.length > 5 ? more(over.length - 5) : '') : none)}
+        ${attCard(`Unspent budget (${unspent.length})`, 'var(--blue)', unspent.length ? unspent.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(x.rem)} left`, 'var(--blue)')).join('') + `<div style="font-size:11px;color:var(--muted);padding-top:4px;">K ${fmtI(unspent.reduce((s, x) => s + x.rem, 0))} across ${unspent.length} receipt${unspent.length === 1 ? '' : 's'}${unspent.length > 5 ? ` · +${unspent.length - 5} more` : ''}</div>` : none)}
+        ${attCard(`Unlinked expenses (${unlinked.length})`, 'var(--orange)', unlinked.length ? `<div onclick="go('expenses')" style="font-size:12px;color:var(--muted);cursor:pointer;">${unlinked.length} expense${unlinked.length === 1 ? ' has' : 's have'} no funding receipt. <b style="color:var(--orange);">Review →</b></div>` : none)}
       </div>
     </div>
 
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:start;">
       <div style="${card}">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:16px;"><div style="font-size:14px;font-weight:700;">Spend by Category</div><div style="font-size:12px;color:var(--muted);">${cg.length} categories · K ${fmtI(ct)}</div></div>
-        ${top.length ? top.map(g => catRow(g.name, g.total, `openCategory('${String(g.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`)).join('') : '<div style="font-size:12px;color:var(--muted);">No expenses in this period.</div>'}
-        ${rest.length ? catRow(`Other (${rest.length} categories)`, restTotal, "go('categories')") : ''}
-        ${cg.length ? `<div onclick="go('categories')" style="font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;">View all categories</div>` : ''}
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;">${title('Spend by Category')}<div style="font-size:12px;color:var(--muted);">${cg.length} categories · K ${fmtI(ct)}</div></div>
+        ${top.length ? top.map((g, i) => catRow(g.name, g.total, `openCategory('${String(g.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`, i)).join('') : '<div style="font-size:12px;color:var(--muted);">No expenses in this period.</div>'}
+        ${rest.length ? catRow(`Other (${rest.length} categories)`, restTotal, "go('categories')", -1) : ''}
+        ${cg.length ? `<div onclick="go('categories')" style="font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;">View all categories →</div>` : ''}
       </div>
 
       <div style="${card}">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:16px;"><div style="font-size:14px;font-weight:700;">Monthly Spend (ZMW)</div><div style="font-size:12px;color:var(--muted);">${peak ? `Peak ${MN[+peak.split('-')[1] - 1]} ${peak.split('-')[0]} · K ${fmtI(byMonth[peak] || 0)}` : ''}</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;">${title('Monthly Spend (ZMW)')}<div style="font-size:12px;color:var(--muted);">${peak ? `Peak ${MN[+peak.split('-')[1] - 1]} ${peak.split('-')[0]} · K ${fmtI(byMonth[peak] || 0)}` : ''}</div></div>
         ${chart}
       </div>
     </div>
   </div>`}
 
-    function kpi(l, v, i, c, s) { return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px;"><div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;font-weight:600;">${l}</div><div style="font-size:22px;font-weight:700;color:var(${c},var(--text));margin:6px 0 4px;">${v}</div><div style="font-size:12px;color:var(--muted);">${s}</div></div>` }
+    const KPI_ICONS = {
+      in: '<path d="M12 5v14M5 12l7 7 7-7"/>',
+      out: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+      wallet: '<path d="M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M3 7l12-3v3"/><circle cx="17" cy="14" r="1"/>',
+      receipt: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+      clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'
+    };
+    function kpi(l, v, i, c, s) { return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px;"><div style="display:flex;justify-content:space-between;align-items:center;"><div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;font-weight:600;">${l}</div><span style="width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--accent) 13%,transparent);color:var(--accent);"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${KPI_ICONS[i] || ''}</svg></span></div><div style="font-size:22px;font-weight:700;color:var(${c},var(--text));margin:8px 0 4px;">${v}</div><div style="font-size:12px;color:var(--muted);">${s}</div></div>` }
 
     // ═══════════════════════════════════════════════════════════════════════
     // CASHFLOW TABLE
@@ -852,7 +878,7 @@
           <span>Share: <b>${share}%</b></span></div>
         <table style="width:100%;font-size:10px;min-width:560px;">
           <thead><tr><th style="${dtlTh}">SN</th><th style="${dtlTh}">Date</th><th style="${dtlTh}text-align:right;">Amount (AED)</th><th style="${dtlTh}text-align:right;">Running Total</th><th style="${dtlTh}">Notes</th><th style="${dtlTh}text-align:center;">Actions</th></tr></thead>
-          <tbody>${items.map(r => { cum += r.amountAED || 0; return `<tr>
+          <tbody>${items.map(r => { cum += r.amountAED || 0; return `<tr id="fund-${r.id}">
             <td style="${dtlTd}font-weight:700;">#${r.sn || r.id}</td>
             <td style="${dtlTd}white-space:nowrap;">${escH(r.transferDate || '—')}</td>
             <td style="${dtlTd}text-align:right;font-weight:700;color:var(--accent);white-space:nowrap;">${fmt(r.amountAED)}</td>
@@ -861,6 +887,135 @@
             <td style="${dtlTd}text-align:center;white-space:nowrap;">${actBtns(`editCF(${r.id})`,`delRec('cashflow',${r.id})`)}</td></tr>`}).join('')}</tbody>
         </table></div>`;
     }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // GLOBAL SEARCH — searches every page of the app
+    // ═══════════════════════════════════════════════════════════════════════
+    let gsResults = [], gsActive = 0, gsExpanded = {}, gsQuery = '';
+    const GS_MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+    function gsDate(d) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || ''); if (!m) return String(d || '');
+      const mi = +m[2] - 1; return `${d} ${GS_MONTHS[mi]} ${GS_MONTHS[mi].slice(0, 3)} ${m[1]} ${+m[3]}`;
+    }
+    function gsNum(n) { n = Number(n) || 0; return `${n} ${fmtI(n)} ${fmt(n)} ${Math.round(n)}` }
+    function searchBar() {
+      return `<div class="gs-bar" style="position:sticky;top:59px;z-index:90;background:var(--bg);border-bottom:1px solid var(--border);padding:10px 20px;">
+    <div style="max-width:1200px;margin:0 auto;position:relative;">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none;"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="gs-input" type="text" autocomplete="off" spellcheck="false" aria-label="Search everything" placeholder="Search everything: names, amounts, dates, categories, receipts…" oninput="gsOnInput(this.value)" onfocus="gsOnInput(this.value)" onkeydown="gsKey(event)" style="${inputS}padding:10px 76px 10px 38px;font-size:13px;"/>
+      <span class="gs-hint" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);font-size:10px;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:1px 6px;pointer-events:none;">Ctrl K</span>
+    </div></div>`;
+    }
+    function gsEnsurePanel() {
+      let p = document.getElementById('gs-panel');
+      if (!p) {
+        p = document.createElement('div'); p.id = 'gs-panel';
+        p.style.cssText = 'display:none;position:fixed;z-index:260;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,0.35);max-height:70vh;overflow-y:auto;';
+        p.addEventListener('mousedown', e => e.preventDefault());
+        document.body.appendChild(p);
+      }
+      return p;
+    }
+    function gsPosition() {
+      const i = document.getElementById('gs-input'), p = gsEnsurePanel(); if (!i) return;
+      const r = i.getBoundingClientRect(); p.style.top = (r.bottom + 6) + 'px'; p.style.left = r.left + 'px'; p.style.width = r.width + 'px';
+    }
+    function gsClose() { const p = document.getElementById('gs-panel'); if (p) p.style.display = 'none' }
+    function gsOnInput(v) { gsQuery = v; gsActive = 0; gsExpanded = {}; gsRender() }
+    function gsBuild(q) {
+      const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
+      const hit = h => tokens.every(t => h.includes(t));
+      const groups = [];
+      const add = (key, name, items) => { if (items.length) groups.push({ key, name, items }) };
+
+      const pages = [['dashboard', 'Dashboard', 'overview summary runway attention balance'], ['cashflow', 'Cash Flow', 'funding investors partners expenditures receipts transfers'], ['expenses', 'Expenses', 'payments disbursements spending'], ['categories', 'Categories', 'category spend breakdown'], ['reports', 'Reports', 'export excel pdf filter download']];
+      if (isAdmin()) pages.push(['add', 'Add record', 'new entry create receipt import']);
+      add('pages', 'Pages', pages.filter(p => hit((p[1] + ' ' + p[2]).toLowerCase())).map(p => ({ t: p[1], s: 'Open page', r: '', go: () => go(p[0]) })));
+
+      const sn = id => { const c = db.cashflow.find(x => x.id === id); return c ? '#' + c.sn : '' };
+      add('expenses', 'Expenses', db.expenses.filter(r => hit([gsDate(r.date), gsNum(r.amount), r.paidTo, r.purpose, r.category, expCfIds(r).map(sn).join(' '), 'expense'].join(' ').toLowerCase()))
+        .sort((a, b) => String(b.date).localeCompare(String(a.date))).map(r => ({ t: r.purpose || '(no purpose)', s: `${r.date} · ${r.paidTo || '—'} · ${r.category || 'Uncategorized'}`, r: 'K ' + fmtI(r.amount), go: () => openExpense(r.id) })));
+
+      add('out', 'Expenditures (cash out)', db.cashflow.filter(r => r.type === 'out' && hit([('#' + r.sn), 'sn ' + r.sn, gsDate(r.exchangeDate), gsNum(r.amountAED), gsNum(r.zmwEquiv), r.exchRate, r.notes, 'expenditure cash out receipt transfer'].join(' ').toLowerCase()))
+        .sort((a, b) => (b.sn || 0) - (a.sn || 0)).map(r => ({ t: `#${r.sn} ${r.notes || ''}`.trim(), s: `${r.exchangeDate || '—'} · AED ${fmt(r.amountAED)} · rate ${r.exchRate || '—'}`, r: 'K ' + fmtI(r.zmwEquiv), go: () => openCF(r.id) })));
+
+      add('in', 'Funding received', db.cashflow.filter(r => r.type === 'in' && hit([r.partner, r.notes, gsDate(r.transferDate), gsNum(r.amountAED), '#' + r.sn, 'sn ' + r.sn, 'funding cash in investor transfer'].join(' ').toLowerCase()))
+        .sort((a, b) => String(b.transferDate).localeCompare(String(a.transferDate))).map(r => ({ t: `${r.partner || 'Unknown'}${r.notes ? ' · ' + r.notes : ''}`, s: `${r.transferDate || '—'} · #${r.sn}`, r: 'AED ' + fmt(r.amountAED), go: () => openFunding(r.id) })));
+
+      const inv = {}; db.cashflow.filter(r => r.type === 'in').forEach(r => { const n = String(r.partner || '').trim() || 'Unknown'; (inv[n.toLowerCase()] = inv[n.toLowerCase()] || { n, total: 0, c: 0 }); inv[n.toLowerCase()].total += r.amountAED || 0; inv[n.toLowerCase()].c++ });
+      add('inv', 'Investors', Object.values(inv).filter(g => hit((g.n + ' investor partner funding').toLowerCase())).map(g => ({ t: g.n, s: `${g.c} transfer${g.c === 1 ? '' : 's'}`, r: 'AED ' + fmt(g.total), go: () => openInvestor(g.n) })));
+
+      add('cats', 'Categories', categoryGroups(db.expenses).filter(g => hit((g.name + ' category').toLowerCase())).map(g => ({ t: g.name, s: `${g.count} expense${g.count === 1 ? '' : 's'}`, r: 'K ' + fmtI(g.total), go: () => openCategory(g.name) })));
+      if (q.trim().startsWith('#')) groups.sort((x, y) => ((x.key === 'out' || x.key === 'in') ? 0 : 1) - ((y.key === 'out' || y.key === 'in') ? 0 : 1));
+      return groups;
+    }
+    function gsRender() {
+      const p = gsEnsurePanel(); gsPosition();
+      const q = gsQuery.trim();
+      gsResults = [];
+      let html = '';
+      if (!q) {
+        html = `<div style="padding:14px 16px;font-size:12px;color:var(--muted);line-height:1.7;"><div style="font-weight:700;color:var(--text);margin-bottom:4px;">Search everything in this app</div>Try a name (<i>Steve</i>), an amount (<i>3000</i>), a month (<i>november</i>), a category (<i>ploughing</i>), a receipt number (<i>#123</i>) or a partner (<i>David</i>). Combine words to narrow it down.</div>`;
+      } else {
+        const groups = gsBuild(q);
+        const total = groups.reduce((s, g) => s + g.items.length, 0);
+        if (!total) html = `<div style="padding:18px 16px;font-size:12px;color:var(--muted);">No results for “${escH(q)}”.</div>`;
+        else {
+          html = groups.map(g => {
+            const limit = gsExpanded[g.key] ? g.items.length : 6, shown = g.items.slice(0, limit);
+            const head = `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 16px 4px;font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;"><span>${g.name} · ${g.items.length}</span>${g.items.length > limit ? `<span onclick="gsExpanded['${g.key}']=true;gsRender()" style="cursor:pointer;color:var(--accent);text-transform:none;letter-spacing:0;font-size:11px;">Show all ${g.items.length}</span>` : ''}</div>`;
+            return head + shown.map(it => { const i = gsResults.length; gsResults.push(it);
+              return `<div class="gs-row" data-i="${i}" onclick="gsGo(${i})" onmousemove="gsHover(${i})" style="display:flex;justify-content:space-between;align-items:center;gap:14px;padding:8px 16px;cursor:pointer;background:${i === gsActive ? 'var(--surface2)' : 'transparent'};"><div style="min-width:0;"><div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escH(it.t)}</div><div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escH(it.s)}</div></div><div style="font-size:12px;font-weight:700;white-space:nowrap;">${escH(it.r)}</div></div>` }).join('');
+          }).join('') + `<div style="padding:8px 16px;border-top:1px solid var(--border);font-size:10px;color:var(--muted);display:flex;justify-content:space-between;"><span>${total} result${total === 1 ? '' : 's'}</span><span>↑↓ move · Enter open · Esc close</span></div>`;
+        }
+      }
+      p.innerHTML = html; p.style.display = 'block';
+    }
+    function gsHover(i) { gsActive = i; document.querySelectorAll('#gs-panel .gs-row').forEach(el => { el.style.background = +el.dataset.i === i ? 'var(--surface2)' : 'transparent' }) }
+    function gsKey(e) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault(); if (!gsResults.length) return;
+        gsActive = (gsActive + (e.key === 'ArrowDown' ? 1 : -1) + gsResults.length) % gsResults.length; gsHover(gsActive);
+        const el = document.querySelector('#gs-panel .gs-row[data-i="' + gsActive + '"]'); if (el) el.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') { e.preventDefault(); gsGo(gsActive) }
+      else if (e.key === 'Escape') { gsClose(); e.target.blur() }
+    }
+    function gsGo(i) { const it = gsResults[i]; if (!it) return; gsClose(); it.go() }
+    function flashRow(el) { if (!el) return; el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }) }
+    function openExpense(id) {
+      tab = 'expenses'; render();
+      setTimeout(() => {
+        const d = document.getElementById('expd-' + id); if (!d) return;
+        d.style.display = 'table-row'; const tr = d.previousElementSibling, ch = tr && tr.querySelector('.chev'); if (ch) ch.textContent = '▾'; flashRow(tr);
+      }, 60);
+    }
+    function openFunding(id) {
+      tab = 'cashflow'; render();
+      setTimeout(() => {
+        const row = document.getElementById('fund-' + id); if (!row) return;
+        const drawer = row.closest('tr[id^="invd-"]');
+        if (drawer) { drawer.style.display = 'table-row'; const tr = drawer.previousElementSibling, ch = tr && tr.querySelector('.chev'); if (ch) ch.textContent = '▾' }
+        flashRow(row);
+      }, 60);
+    }
+    function openInvestor(name) {
+      tab = 'cashflow'; render();
+      setTimeout(() => {
+        const key = String(name).toLowerCase();
+        const tr = [...document.querySelectorAll('tr[onclick^="toggleDtl(\'invd-"]')].find(t => t.textContent.toLowerCase().includes(key)); if (!tr) return;
+        toggleDtl(tr.getAttribute('onclick').match(/'(invd-\d+)'/)[1], tr); flashRow(tr);
+      }, 60);
+    }
+    (function gsInit() {
+      if (window._gsInit) return; window._gsInit = true;
+      document.addEventListener('keydown', e => {
+        const tag = ((document.activeElement || {}).tagName || '');
+        if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') { e.preventDefault(); const i = document.getElementById('gs-input'); if (i) { i.focus(); i.select() } }
+        else if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(tag)) { const i = document.getElementById('gs-input'); if (i) { e.preventDefault(); i.focus() } }
+      });
+      document.addEventListener('mousedown', e => { const p = document.getElementById('gs-panel'), i = document.getElementById('gs-input'); if (p && p.style.display !== 'none' && !p.contains(e.target) && e.target !== i) gsClose() });
+      window.addEventListener('resize', () => { const p = document.getElementById('gs-panel'); if (p && p.style.display !== 'none') gsPosition() });
+    })();
 
     // EXPENSES TABLE — shows linked cashflow-out
     // ═══════════════════════════════════════════════════════════════════════
