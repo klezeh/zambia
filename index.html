@@ -461,13 +461,6 @@
       if (days) { const d = new Date(now); d.setDate(d.getDate() - days); return { from: iso(d) } }
       return {};
     }
-    const CAT_COLORS = { 'Land Lease': '#10b981', 'Land Clearing': '#14b8a6', 'Legal/Lawyer': '#3b82f6', 'Labor': '#f59e0b', 'Equipment/Machinery': '#ef4444', 'Seeds': '#22c55e', 'Fertilizers/Manure': '#a855f7', 'Tools': '#f97316', 'Shelter': '#06b6d4', 'Survey/Measurement': '#8b5cf6', 'Transportation': '#0ea5e9', 'Talk Time': '#ec4899', 'Other': '#6b7280', 'Uncategorized': '#6b7280' };
-    const CAT_EXTRA = ['#eab308', '#84cc16', '#f43f5e', '#d946ef', '#38bdf8', '#fb7185', '#34d399', '#fbbf24', '#a3e635', '#c084fc'];
-    function catColor(name) {
-      if (CAT_COLORS[name]) return CAT_COLORS[name];
-      let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-      return CAT_EXTRA[h % CAT_EXTRA.length];
-    }
     function categoryGroups(rows) {
       const map = {};
       rows.forEach(r => {
@@ -629,10 +622,11 @@
       const unlinked = A.unlinkedExp;
       const budgetTot = outRecs.reduce((s, x) => s + x.r.zmwEquiv, 0), usedTot = outRecs.reduce((s, x) => s + x.used, 0);
       const issues = over.length + unlinked.length;
-      const note = r => escH(String(r.notes || '').slice(0, 30)) || '—';
-      const attCard = (title, color, body) => `<div style="background:var(--surface2);border:1px solid var(--border);border-left:3px solid ${color};border-radius:10px;padding:12px 14px;"><div style="font-size:10px;font-weight:800;color:${color};text-transform:uppercase;letter-spacing:0.4px;margin-bottom:8px;">${title}</div>${body}</div>`;
-      const attRow = (id, left, right, color) => `<div onclick="openCF(${id})" style="display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:11px;cursor:pointer;"><span style="color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${left}</span><b style="color:${color};white-space:nowrap;">${right}</b></div>`;
-      const none = '<div style="font-size:11px;color:var(--muted);">None ✓</div>';
+      const note = r => escH(String(r.notes || '').slice(0, 34)) || '—';
+      const attCard = (title, count, hot, body) => `<div style="background:var(--surface2);border-radius:10px;padding:14px 16px;"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px;">${title} <span style="color:${hot && count ? 'var(--red)' : 'var(--text)'};">${count}</span></div>${body}</div>`;
+      const attRow = (id, left, right, color) => `<div onclick="openCF(${id})" style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:12px;cursor:pointer;"><span style="color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${left}</span><b style="color:${color};white-space:nowrap;">${right}</b></div>`;
+      const none = '<div style="font-size:12px;color:var(--muted);">None</div>';
+      const more = n => `<div style="font-size:11px;color:var(--muted);padding-top:4px;">+${n} more</div>`;
 
       // Category list: top 6 + "Other"
       const cg = categoryGroups(a.filteredExp);
@@ -640,9 +634,9 @@
       const top = cg.slice(0, 6), rest = cg.slice(6);
       const restTotal = rest.reduce((s, g) => s + g.total, 0);
       const cmax = top.length ? top[0].total : 1;
-      const catRow = (name, total, color, click) => `<div ${click ? `onclick="${click}"` : ''} style="margin-bottom:11px;cursor:pointer;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;"><span style="display:flex;align-items:center;gap:7px;font-size:11px;font-weight:600;"><span style="width:9px;height:9px;border-radius:3px;background:${color};"></span>${escH(name)}</span><span style="font-size:11px;"><b>K ${fmtI(total)}</b> <span style="color:var(--muted);">${(total / ct * 100).toFixed(1)}%</span></span></div><div style="background:var(--surface2);border-radius:4px;height:7px;overflow:hidden;"><div style="background:${color};height:100%;width:${(total / (cmax || 1) * 100).toFixed(1)}%;border-radius:4px;"></div></div></div>`;
+      const catRow = (name, total, click) => `<div ${click ? `onclick="${click}"` : ''} style="margin-bottom:14px;cursor:pointer;"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:5px;"><span style="font-size:13px;font-weight:600;">${escH(name)}</span><span style="font-size:13px;white-space:nowrap;"><b>K ${fmtI(total)}</b> <span style="color:var(--muted);font-size:12px;">${(total / ct * 100).toFixed(1)}%</span></span></div><div style="background:var(--surface2);border-radius:3px;height:6px;overflow:hidden;"><div style="background:var(--muted);opacity:0.65;height:100%;width:${(total / (cmax || 1) * 100).toFixed(1)}%;"></div></div></div>`;
 
-      // Monthly spend (last 12 months of the selected period)
+      // Monthly spend: last 12 months of the selected period, skipping empty months at the start
       const byMonth = {};
       a.filteredExp.forEach(r => { const m = String(r.date || '').slice(0, 7); if (m.length === 7) byMonth[m] = (byMonth[m] || 0) + (r.amount || 0) });
       let months = Object.keys(byMonth).sort();
@@ -651,85 +645,65 @@
         const filled = []; let y = y0, m = m0;
         while (y < y1 || (y === y1 && m <= m1)) { filled.push(y + '-' + String(m).padStart(2, '0')); m++; if (m > 12) { m = 1; y++ } }
         months = filled.slice(-12);
+        while (months.length > 1 && !(byMonth[months[0]] > 0)) months.shift();
       }
       const MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
       const maxM = Math.max(1, ...months.map(k => byMonth[k] || 0));
       const peak = months.reduce((p, k) => (byMonth[k] || 0) > (byMonth[p] || 0) ? k : p, months[0] || '');
-      const step = months.length ? 380 / months.length : 0, bw = step * 0.62;
       const kfmt = n => n >= 1000 ? Math.round(n / 1000) + 'k' : String(Math.round(n));
-      const chart = months.length ? `<svg viewBox="0 0 400 150" style="width:100%;height:150px;"><line x1="10" y1="122" x2="390" y2="122" stroke="var(--border)"/>${months.map((k, i) => {
-        const v = byMonth[k] || 0, h = (v / maxM) * 92, x = 10 + i * step + (step - bw) / 2, y = 122 - h, [yy, mm] = k.split('-');
-        return `<g><title>${MN[+mm - 1]} ${yy}: K ${fmtI(v)}</title><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(h, v > 0 ? 1.5 : 0).toFixed(1)}" rx="2" fill="${k === peak ? 'var(--orange)' : 'var(--accent)'}"/>${v > 0 ? `<text x="${(x + bw / 2).toFixed(1)}" y="${(y - 3).toFixed(1)}" text-anchor="middle" fill="var(--muted)" font-size="7">${kfmt(v)}</text>` : ''}<text x="${(x + bw / 2).toFixed(1)}" y="134" text-anchor="middle" fill="var(--muted)" font-size="7.5">${MN[+mm - 1]}</text>${(mm === '01' || i === 0) ? `<text x="${(x + bw / 2).toFixed(1)}" y="144" text-anchor="middle" fill="var(--muted)" font-size="6.5">${yy}</text>` : ''}</g>`}).join('')}</svg>` : '<div style="font-size:11px;color:var(--muted);padding:30px 0;text-align:center;">No expenses in this period.</div>';
+      const CH = 190;
+      const chart = months.length ? `<div style="display:flex;gap:8px;height:${CH + 24}px;align-items:flex-end;border-bottom:1px solid var(--border);">${months.map(k => {
+        const v = byMonth[k] || 0, px = v > 0 ? Math.max(3, Math.round(v / maxM * CH)) : 0, [yy, mm] = k.split('-');
+        return `<div title="${MN[+mm - 1]} ${yy}: K ${fmtI(v)}" style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;"><div style="font-size:11px;color:var(--muted);margin-bottom:4px;height:15px;">${v > 0 ? kfmt(v) : ''}</div><div style="width:100%;max-width:36px;height:${px}px;background:${k === peak ? 'var(--accent)' : 'var(--muted)'};opacity:${k === peak ? 1 : 0.5};border-radius:3px 3px 0 0;"></div></div>`}).join('')}</div>
+        <div style="display:flex;gap:8px;margin-top:8px;">${months.map((k, i) => { const [yy, mm] = k.split('-'); const showYear = i === 0 || mm === '01'; return `<div style="flex:1;min-width:0;text-align:center;font-size:12px;color:var(--muted);line-height:1.3;">${MN[+mm - 1]}${showYear ? `<div style="font-size:11px;opacity:0.7;">${yy}</div>` : ''}</div>` }).join('')}</div>` : '<div style="font-size:12px;color:var(--muted);padding:40px 0;text-align:center;">No expenses in this period.</div>';
 
-      const pe = Object.entries(a.byPerson).sort((x, y) => y[1] - x[1]);
-      const mp = pe.length ? pe[0][1] : 1;
-      const pc = ['#10b981', '#3b82f6', '#f59e0b', '#8b5cf6', '#ef4444'];
-
-      const partnerTotals = {};
-      a.filteredCF.filter(r => r.type === 'in').forEach(r => { const p = r.partner || 'Unknown'; partnerTotals[p] = (partnerTotals[p] || 0) + (r.amountAED || 0) });
-      const partnerShares = Object.entries(partnerTotals).map(([p, amt]) => ({ partner: p, amount: amt, pct: a.totalIn > 0 ? ((amt / a.totalIn) * 100).toFixed(1) : 0 })).sort((x, y) => y.amount - x.amount);
-
-      const card = 'background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;';
+      const card = 'background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;';
+      const rangeOpts = [['all', 'All time'], ['month', 'This month'], ['30', '30 days'], ['90', '90 days']];
+      const seg = `<div role="group" aria-label="Date range" style="display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface);">${rangeOpts.map(([v, l], i) => `<button onclick="setDashRange('${v}')" style="border:none;${i ? 'border-left:1px solid var(--border);' : ''}padding:7px 14px;font-size:12px;font-weight:${dashRange === v ? 700 : 500};background:${dashRange === v ? 'var(--surface2)' : 'transparent'};color:${dashRange === v ? 'var(--text)' : 'var(--muted)'};box-shadow:${dashRange === v ? 'inset 0 -2px 0 var(--accent)' : 'none'};">${l}</button>`).join('')}</div>`;
       const rangeLabel = { all: 'All time', month: 'This month', '30': 'Last 30 days', '90': 'Last 90 days' }[dashRange];
 
       return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:10px;flex-wrap:wrap;">
-      <div><div style="font-size:16px;font-weight:800;">Dashboard</div><div style="font-size:11px;color:var(--muted);">${rangeLabel} · balance and runway are always all-time</div></div>
-      <select onchange="setDashRange(this.value)" aria-label="Date range" style="${inputS}width:auto;min-width:150px;">
-        ${[['all', 'All time'], ['month', 'This month'], ['30', 'Last 30 days'], ['90', 'Last 90 days']].map(([v, l]) => `<option value="${v}" ${dashRange === v ? 'selected' : ''}>${l}</option>`).join('')}
-      </select>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;gap:12px;flex-wrap:wrap;">
+      <div><div style="font-size:20px;font-weight:700;">Dashboard</div><div style="font-size:12px;color:var(--muted);margin-top:2px;">${rangeLabel} · Balance and runway are all-time · Avg exchange rate ${a.avgRate ? a.avgRate.toFixed(2) : '—'} ZMW per AED</div></div>
+      ${seg}
     </div>
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px;margin-bottom:22px;">
-      ${kpi('Total Funded', `AED ${fmt(a.totalIn)}`, '💵', '--accent', a.inCount + ' CF-IN')}
-      ${kpi('Total Spent', `AED ${fmt(a.totalOut)}`, '📤', '--orange', a.outCount + ' CF-OUT')}
-      ${kpi('Balance', `AED ${fmt(A.balance)}`, '🏦', A.balance >= 1000 ? '--accent' : (A.balance >= 0 ? '--orange' : '--red'), A.balance >= 1000 ? 'All-time · Healthy' : (A.balance >= 0 ? 'All-time · ⚠ Low' : 'All-time · ⚠ Over'))}
-      ${kpi('ZMW Expenses', `K ${fmt(a.totalExp)}`, '💸', '--blue', a.expCount + ' payments')}
-      ${kpi('Runway', runway === null ? '—' : `${runway.toFixed(1)} wks`, '⏳', runway === null ? '--muted' : (runway < 4 ? '--red' : runway < 8 ? '--orange' : '--accent'), burn > 0 ? `~AED ${fmtI(burn)}/week (last 4 wks)` : 'No recent spending')}
-      ${kpi('Avg Rate', a.avgRate.toFixed(2), '💱', '--purple', 'AED→ZMW')}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:22px;">
+      ${kpi('Total Funded', `AED ${fmt(a.totalIn)}`, '', '--text', a.inCount + ' transfers in')}
+      ${kpi('Total Spent', `AED ${fmt(a.totalOut)}`, '', '--text', a.outCount + ' transfers out')}
+      ${kpi('Balance', `AED ${fmt(A.balance)}`, '', A.balance >= 1000 ? '--text' : (A.balance >= 0 ? '--orange' : '--red'), A.balance >= 1000 ? 'All-time' : (A.balance >= 0 ? 'All-time · Low' : 'All-time · Overspent'))}
+      ${kpi('ZMW Expenses', `K ${fmt(a.totalExp)}`, '', '--text', a.expCount + ' payments')}
+      ${kpi('Runway', runway === null ? '—' : `${runway.toFixed(1)} weeks`, '', runway === null ? '--text' : (runway < 4 ? '--red' : runway < 8 ? '--orange' : '--text'), burn > 0 ? `~AED ${fmtI(burn)} per week, last 4 weeks` : 'No recent spending')}
     </div>
 
     <div style="${card}margin-bottom:22px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
-        <div style="display:flex;align-items:center;gap:8px;"><span style="font-size:15px;">${issues ? '⚠️' : '✅'}</span><div><div style="font-size:13px;font-weight:800;">${issues ? 'Needs attention' : 'All expenditures reconciled'}</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;">Budget check · K ${fmtI(usedTot)} of K ${fmtI(budgetTot)} used${budgetTot ? ` (${(usedTot / budgetTot * 100).toFixed(1)}%)` : ''}</div></div></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:10px;"><span style="width:9px;height:9px;border-radius:50%;background:${issues ? 'var(--red)' : 'var(--accent)'};"></span><div style="font-size:14px;font-weight:700;">${issues ? 'Needs attention' : 'All expenditures reconciled'}</div></div>
+        <div style="font-size:12px;color:var(--muted);">K ${fmtI(usedTot)} of K ${fmtI(budgetTot)} used${budgetTot ? ` (${(usedTot / budgetTot * 100).toFixed(1)}%)` : ''}</div>
       </div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px;">
-        ${attCard(`Over budget (${over.length})`, 'var(--red)', over.length ? over.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(-x.rem)} over`, 'var(--red)')).join('') + (over.length > 5 ? `<div style="font-size:10px;color:var(--muted);padding-top:4px;">+${over.length - 5} more</div>` : '') : none)}
-        ${attCard(`Unspent budget (${unspent.length})`, 'var(--blue)', unspent.length ? unspent.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(x.rem)} left`, 'var(--blue)')).join('') + `<div style="font-size:10px;color:var(--muted);padding-top:4px;">K ${fmtI(unspent.reduce((s, x) => s + x.rem, 0))} across ${unspent.length} receipt${unspent.length === 1 ? '' : 's'}${unspent.length > 5 ? ` · +${unspent.length - 5} more` : ''}</div>` : none)}
-        ${attCard(`Unlinked expenses (${unlinked.length})`, 'var(--orange)', unlinked.length ? `<div onclick="go('expenses')" style="font-size:11px;color:var(--muted);cursor:pointer;">${unlinked.length} expense${unlinked.length === 1 ? ' has' : 's have'} no funding receipt. <b style="color:var(--orange);">Review →</b></div>` : none)}
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+        ${attCard('Over budget', over.length, true, over.length ? over.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(-x.rem)} over`, 'var(--red)')).join('') + (over.length > 5 ? more(over.length - 5) : '') : none)}
+        ${attCard('Unspent budget', unspent.length, false, unspent.length ? unspent.slice(0, 5).map(x => attRow(x.r.id, `#${x.r.sn} ${note(x.r)}`, `K ${fmtI(x.rem)} left`, 'var(--text)')).join('') + `<div style="font-size:11px;color:var(--muted);padding-top:4px;">K ${fmtI(unspent.reduce((s, x) => s + x.rem, 0))} across ${unspent.length} receipt${unspent.length === 1 ? '' : 's'}${unspent.length > 5 ? ` · +${unspent.length - 5} more` : ''}</div>` : none)}
+        ${attCard('Unlinked expenses', unlinked.length, true, unlinked.length ? `<div onclick="go('expenses')" style="font-size:12px;color:var(--muted);cursor:pointer;">${unlinked.length} expense${unlinked.length === 1 ? ' has' : 's have'} no funding receipt. <b style="color:var(--accent);">Review</b></div>` : none)}
       </div>
     </div>
 
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:22px;">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:start;">
       <div style="${card}">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><div style="font-size:12px;font-weight:700;">Spend by Category</div><div style="font-size:9px;color:var(--muted);">${cg.length} categories · K ${fmtI(ct)}</div></div>
-        ${top.length ? top.map(g => catRow(g.name, g.total, catColor(g.name), `openCategory('${String(g.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`)).join('') : '<div style="font-size:11px;color:var(--muted);">No expenses in this period.</div>'}
-        ${rest.length ? catRow(`Other (${rest.length} categories)`, restTotal, '#6b7280', "go('categories')") : ''}
-        ${cg.length ? `<div onclick="go('categories')" style="margin-top:4px;font-size:11px;font-weight:700;color:var(--accent);cursor:pointer;">View all categories →</div>` : ''}
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:16px;"><div style="font-size:14px;font-weight:700;">Spend by Category</div><div style="font-size:12px;color:var(--muted);">${cg.length} categories · K ${fmtI(ct)}</div></div>
+        ${top.length ? top.map(g => catRow(g.name, g.total, `openCategory('${String(g.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`)).join('') : '<div style="font-size:12px;color:var(--muted);">No expenses in this period.</div>'}
+        ${rest.length ? catRow(`Other (${rest.length} categories)`, restTotal, "go('categories')") : ''}
+        ${cg.length ? `<div onclick="go('categories')" style="font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;">View all categories</div>` : ''}
       </div>
 
       <div style="${card}">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;"><div style="font-size:12px;font-weight:700;">Monthly Spend (ZMW)</div><div style="font-size:9px;color:var(--muted);">${peak ? `Peak: ${MN[+peak.split('-')[1] - 1]} ${peak.split('-')[0]} · K ${fmtI(byMonth[peak] || 0)}` : ''}</div></div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:16px;"><div style="font-size:14px;font-weight:700;">Monthly Spend (ZMW)</div><div style="font-size:12px;color:var(--muted);">${peak ? `Peak ${MN[+peak.split('-')[1] - 1]} ${peak.split('-')[0]} · K ${fmtI(byMonth[peak] || 0)}` : ''}</div></div>
         ${chart}
-      </div>
-    </div>
-
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:22px;">
-      <div style="${card}">
-        <div style="font-size:12px;font-weight:700;margin-bottom:14px;">Partner Share (AED)</div>
-        ${partnerShares.length ? partnerShares.map(ps => `<div style="margin-bottom:12px;"><div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span style="font-size:11px;font-weight:600;">${escH(ps.partner)}</span><span style="font-size:11px;font-weight:700;color:var(--accent);">AED ${fmt(ps.amount)} <span style="color:var(--muted);font-weight:500;">(${ps.pct}%)</span></span></div><div style="background:var(--surface2);border-radius:5px;height:8px;overflow:hidden;"><div style="background:var(--accent);height:100%;width:${ps.pct}%;border-radius:5px;"></div></div></div>`).join('') : '<div style="font-size:11px;color:var(--muted);">No funding in this period.</div>'}
-      </div>
-
-      <div style="${card}">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><div style="font-size:12px;font-weight:700;">By Recipient (ZMW)</div><div style="font-size:9px;color:var(--muted);">${pe.length} recipients</div></div>
-        ${pe.slice(0, 5).map(([n, v], i) => `<div style="margin-bottom:12px;"><div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span style="font-size:11px;font-weight:600;">${escH(n)}</span><span style="font-size:11px;font-weight:700;color:${pc[i % 5]};">K ${fmtI(v)}</span></div><div style="background:var(--surface2);border-radius:5px;height:8px;overflow:hidden;"><div style="background:${pc[i % 5]};height:100%;width:${(v / mp * 100).toFixed(1)}%;border-radius:5px;"></div></div></div>`).join('')}
-        ${pe.length > 5 ? `<div style="font-size:10px;color:var(--muted);text-align:center;padding-top:2px;">+${pe.length - 5} more recipients</div>` : ''}
-        ${!pe.length ? '<div style="font-size:11px;color:var(--muted);">No expenses in this period.</div>' : ''}
       </div>
     </div>
   </div>`}
 
-    function kpi(l, v, i, c, s) { return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;position:relative;overflow:hidden;"><div style="position:absolute;top:-8px;right:-8px;font-size:40px;opacity:0.05;">${i}</div><div style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.4px;font-weight:600;">${l}</div><div style="font-size:18px;font-weight:800;color:var(${c},var(--muted));margin:5px 0 3px;">${v}</div><div style="font-size:10px;color:var(--muted);">${s}</div></div>` }
+    function kpi(l, v, i, c, s) { return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px;"><div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:0.5px;font-weight:600;">${l}</div><div style="font-size:22px;font-weight:700;color:var(${c},var(--text));margin:6px 0 4px;">${v}</div><div style="font-size:12px;color:var(--muted);">${s}</div></div>` }
 
     // ═══════════════════════════════════════════════════════════════════════
     // CASHFLOW TABLE
@@ -941,7 +915,7 @@
           <td style="padding:9px 14px;">${r.date}</td>
           <td style="padding:9px 14px;text-align:right;font-weight:800;color:var(--accent);font-size:12px;">K ${fmtI(r.amount)}</td>
           <td style="padding:9px 14px;"><div style="display:flex;align-items:center;gap:7px;"><div style="width:26px;height:26px;background:${pCol[r.paidTo] || '#6b7280'};border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;">${(r.paidTo || '?')[0]}</div><span style="font-weight:600;">${r.paidTo}</span></div></td>
-          <td onclick="event.stopPropagation();openCategory('${String(r.category || 'Uncategorized').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')" title="Open this category" style="padding:9px 14px;white-space:nowrap;cursor:pointer;"><span style="display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:600;"><span style="width:8px;height:8px;border-radius:50%;background:${catColor(String(r.category || 'Uncategorized'))};"></span>${escH(r.category || 'Uncategorized')}</span></td>
+          <td style="padding:9px 14px;white-space:nowrap;font-size:11px;">${escH(r.category || 'Uncategorized')}</td>
           <td style="padding:9px 14px;color:var(--muted);font-size:10px;min-width:220px;white-space:normal;word-break:break-word;">${linkDisplay ? linkDisplay + ' ' : ''}${escH(r.purpose)}</td>
           <td onclick="event.stopPropagation()" style="padding:9px 14px;text-align:center;white-space:nowrap;cursor:default;">
             ${actBtns(`editExp(${r.id})`,`delRec('expenses',${r.id})`)}
@@ -962,7 +936,7 @@
       const groups = categoryGroups(db.expenses);
       const total = groups.reduce((s, g) => s + g.total, 0) || 1;
       const max = groups.length ? groups[0].total : 1;
-      const th = 'padding:7px 10px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
+      const th = 'padding:7px 10px;text-align:left;color:var(--muted);font-weight:700;font-size:10px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
       const td = 'padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:top;';
       return `<div style="padding:24px;max-width:1000px;margin:0 auto;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px;flex-wrap:wrap;">
@@ -973,21 +947,20 @@
       </div>
     </div>
     ${groups.map((g, i) => {
-        const col = catColor(g.name);
+        const col = 'var(--muted)';
         const items = [...g.items].sort((x, y) => String(y.date).localeCompare(String(x.date)) || (y.id - x.id));
         return `<div id="catc-${i}" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:10px;overflow:hidden;">
       <div onclick="toggleCat(${i})" style="padding:14px 16px;cursor:pointer;">
         <div style="display:flex;align-items:center;gap:10px;">
           <span id="catch-${i}" style="display:inline-block;width:12px;color:var(--accent);">▸</span>
-          <span style="width:10px;height:10px;border-radius:3px;background:${col};flex-shrink:0;"></span>
-          <div style="flex:1;min-width:0;"><div style="font-size:13px;font-weight:700;">${escH(g.name)}</div><div style="font-size:10px;color:var(--muted);">${g.count} expense${g.count === 1 ? '' : 's'}</div></div>
-          <div style="text-align:right;"><div style="font-size:14px;font-weight:800;color:var(--accent);">K ${fmtI(g.total)}</div><div style="font-size:10px;color:var(--muted);">${(g.total / total * 100).toFixed(1)}% of total</div></div>
+          <div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:700;">${escH(g.name)}</div><div style="font-size:11px;color:var(--muted);">${g.count} expense${g.count === 1 ? '' : 's'}</div></div>
+          <div style="text-align:right;"><div style="font-size:14px;font-weight:800;color:var(--accent);">K ${fmtI(g.total)}</div><div style="font-size:11px;color:var(--muted);">${(g.total / total * 100).toFixed(1)}% of total</div></div>
         </div>
-        <div style="margin-top:10px;background:var(--surface2);border-radius:4px;height:6px;overflow:hidden;"><div style="background:${col};height:100%;width:${(g.total / max * 100).toFixed(1)}%;"></div></div>
+        <div style="margin-top:10px;background:var(--surface2);border-radius:4px;height:6px;overflow:hidden;"><div style="background:${col};opacity:0.65;height:100%;width:${(g.total / max * 100).toFixed(1)}%;"></div></div>
       </div>
       <div id="catb-${i}" style="display:none;border-top:1px solid var(--border);background:var(--bg);">
         <div style="overflow-x:auto;padding:6px 16px 12px;">
-          <table style="width:100%;font-size:10px;min-width:520px;">
+          <table style="width:100%;font-size:11px;min-width:520px;">
             <thead><tr><th style="${th}">Date</th><th style="${th}">Paid To</th><th style="${th}">Purpose</th><th style="${th}text-align:right;">Amount (ZMW)</th><th style="${th}text-align:center;">Actions</th></tr></thead>
             <tbody>${items.map(r => `<tr>
               <td style="${td}white-space:nowrap;">${escH(r.date)}</td>
