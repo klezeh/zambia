@@ -530,7 +530,7 @@
 
     function fmt(n) { return (n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
     function fmtI(n) { return (n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }
-    function render() { if (typeof gsClose === 'function') gsClose(); db = getDB(); document.getElementById('app').innerHTML = nav() + content(); document.getElementById('modal-root').innerHTML = '' }
+    function render() { if (typeof gsClose === 'function') gsClose(); _allocCache = null; db = getDB(); document.getElementById('app').innerHTML = nav() + content(); document.getElementById('modal-root').innerHTML = '' }
     function go(t) { tab = t; render() }
     const inputS = 'width:100%;padding:9px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;';
     function fld(l, inp) { return `<div><div style="font-size:10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:5px;">${l}</div>${inp}</div>` }
@@ -836,35 +836,60 @@
     }
     const dtlTh = 'padding:6px 10px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
     const dtlTd = 'padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:top;';
+    // Same first-come order the budget maths uses (see getLinkedTotal): how much of each expense is funded by each receipt
+    let _allocCache = null;
+    function expAllocations() {
+      if (_allocCache) return _allocCache;
+      const alloc = {}, used = {};
+      db.expenses.forEach(e => {
+        const ids = expCfIds(e); if (!ids.length) return;
+        const m = alloc[e.id] = {};
+        if (ids.length === 1) { m[ids[0]] = e.amount; used[ids[0]] = (used[ids[0]] || 0) + e.amount; return }
+        let rem = e.amount;
+        ids.forEach((id, idx) => {
+          if (rem <= 0) return;
+          const cf = db.cashflow.find(c => c.id === id); if (!cf) return;
+          const cu = used[id] || 0, avail = (cf.zmwEquiv || 0) - cu;
+          const take = idx === ids.length - 1 ? rem : Math.min(Math.max(avail, 0), rem);
+          used[id] = cu + take; m[id] = (m[id] || 0) + take; rem -= take;
+        });
+      });
+      return (_allocCache = alloc);
+    }
     function cfDetailPanel(r, linked, used) {
+      const al = expAllocations();
+      const mine = linked.filter(e => (al[e.id] && al[e.id][r.id] || 0) > 0.005);
       const budget = r.zmwEquiv || 0, rem = budget - used;
       const head = `<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:10px;font-size:10px;color:var(--muted);">
-        <strong style="font-size:11px;">Linked expenses (${linked.length})</strong>
+        <strong style="font-size:11px;">Linked expenses (${mine.length})</strong>
         <span>Budget: <b style="color:var(--orange);">K ${fmtI(budget)}</b></span>
         <span>Spent: <b>K ${fmtI(used)}</b></span>
         <span>Remaining: <b style="color:${rem < 0 ? 'var(--red)' : 'var(--accent)'};">K ${fmtI(rem)}</b></span></div>`;
-      if (!linked.length) return `<div style="padding:14px 16px 14px 36px;">${head}<div style="font-size:11px;color:var(--muted);">No expenses are linked to this expenditure yet.</div></div>`;
+      if (!mine.length) return `<div style="padding:14px 16px 14px 36px;">${head}<div style="font-size:11px;color:var(--muted);">No expenses are linked to this expenditure yet.</div></div>`;
+      const sn = id => { const c = db.cashflow.find(x => x.id === id); return c ? '#' + (c.sn || c.id) : '' };
       return `<div style="padding:14px 16px 14px 36px;overflow-x:auto;">${head}
         <table style="width:100%;font-size:10px;min-width:560px;">
-          <thead><tr><th style="${dtlTh}">Date</th><th style="${dtlTh}">Paid To</th><th style="${dtlTh}">Category</th><th style="${dtlTh}">Purpose</th><th style="${dtlTh}text-align:right;">Amount (ZMW)</th></tr></thead>
-          <tbody>${linked.map(e => `<tr>
+          <thead><tr><th style="${dtlTh}">Date</th><th style="${dtlTh}">Paid To</th><th style="${dtlTh}">Category</th><th style="${dtlTh}">Purpose</th><th style="${dtlTh}text-align:right;">Funded here (ZMW)</th></tr></thead>
+          <tbody>${mine.map(e => { const part = al[e.id][r.id], shared = part < e.amount - 0.005, others = expCfIds(e).filter(id => id !== r.id).map(sn).filter(Boolean).join(', '); return `<tr>
             <td style="${dtlTd}white-space:nowrap;">${escH(e.date)}</td>
             <td style="${dtlTd}font-weight:600;">${escH(e.paidTo)}</td>
             <td style="${dtlTd}color:var(--muted);">${escH(e.category || '—')}</td>
-            <td style="${dtlTd}color:var(--muted);white-space:normal;word-break:break-word;">${escH(e.purpose)}${expCfIds(e).length > 1 ? ' <span class="link-badge">shared</span>' : ''}</td>
-            <td style="${dtlTd}text-align:right;font-weight:700;color:var(--accent);white-space:nowrap;">K ${fmtI(e.amount)}</td></tr>`).join('')}</tbody>
+            <td style="${dtlTd}color:var(--muted);white-space:normal;word-break:break-word;">${escH(e.purpose)}</td>
+            <td style="${dtlTd}text-align:right;white-space:nowrap;"><b style="color:var(--accent);">K ${fmtI(part)}</b>${shared ? `<div style="font-size:10px;color:var(--muted);">of K ${fmtI(e.amount)}${others ? ' · rest on ' + others : ''}</div>` : ''}</td></tr>`}).join('')}</tbody>
         </table></div>`;
     }
     function expDetailPanel(e) {
       const cfs = expCfIds(e).map(id => db.cashflow.find(x => x.id === id)).filter(Boolean);
       if (!cfs.length) return `<div style="padding:14px 16px 14px 36px;font-size:11px;color:var(--muted);"><strong style="font-size:11px;color:var(--red);">Unlinked.</strong> This expense is not linked to any funding expenditure.</div>`;
+      const al = (expAllocations()[e.id]) || {};
       const cap = cfs.reduce((s, c) => s + (c.zmwEquiv || 0), 0);
       const warn = e.amount > cap ? `<span style="color:var(--orange);font-weight:700;">⚠ Expense (K ${fmtI(e.amount)}) exceeds the linked budget (K ${fmtI(cap)})</span>` : '';
+      const shown = cfs.filter(c => (al[c.id] || 0) > 0.005 || cfs.length === 1);
       return `<div style="padding:14px 16px 14px 36px;overflow-x:auto;">
-        <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:10px;font-size:10px;color:var(--muted);"><strong style="font-size:11px;">Funded by (${cfs.length})</strong>${warn}</div>
-        <table style="width:100%;font-size:10px;min-width:620px;">
-          <thead><tr><th style="${dtlTh}">SN</th><th style="${dtlTh}">Date</th><th style="${dtlTh}text-align:right;">AED</th><th style="${dtlTh}text-align:center;">Rate</th><th style="${dtlTh}text-align:right;">Budget (ZMW)</th><th style="${dtlTh}text-align:right;">Spent</th><th style="${dtlTh}text-align:right;">Remaining</th><th style="${dtlTh}">Notes</th></tr></thead>
-          <tbody>${cfs.map(c => { const used = getLinkedTotal(db, c.id), rem = (c.zmwEquiv || 0) - used; return `<tr>
+        <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:10px;font-size:10px;color:var(--muted);"><strong style="font-size:11px;">Funded by (${shown.length})</strong>${warn}</div>
+        <table style="width:100%;font-size:10px;min-width:680px;">
+          <thead><tr><th style="${dtlTh}">SN</th><th style="${dtlTh}">Date</th><th style="${dtlTh}text-align:right;">AED</th><th style="${dtlTh}text-align:center;">Rate</th><th style="${dtlTh}text-align:right;">Budget (ZMW)</th><th style="${dtlTh}text-align:right;">Spent</th><th style="${dtlTh}text-align:right;">Remaining</th><th style="${dtlTh}text-align:right;">Covers this expense</th><th style="${dtlTh}">Notes</th></tr></thead>
+          <tbody>${shown.map(c => { const used = getLinkedTotal(db, c.id), rem = (c.zmwEquiv || 0) - used, part = al[c.id] || 0; return `<tr>
             <td style="${dtlTd}font-weight:700;">#${c.sn || c.id}</td>
             <td style="${dtlTd}white-space:nowrap;">${escH(c.exchangeDate || '—')}</td>
             <td style="${dtlTd}text-align:right;">${fmt(c.amountAED)}</td>
@@ -872,10 +897,10 @@
             <td style="${dtlTd}text-align:right;font-weight:700;color:var(--orange);">${c.zmwEquiv ? fmtI(c.zmwEquiv) : '—'}</td>
             <td style="${dtlTd}text-align:right;font-weight:700;color:${rem < 0 ? 'var(--red)' : 'var(--accent)'};">${fmtI(used)}</td>
             <td style="${dtlTd}text-align:right;font-weight:700;color:${rem < 0 ? 'var(--red)' : 'var(--muted)'};">${fmtI(rem)}</td>
+            <td style="${dtlTd}text-align:right;font-weight:700;white-space:nowrap;">K ${fmtI(part)}${part < e.amount - 0.005 ? `<div style="font-weight:400;font-size:10px;color:var(--muted);">of K ${fmtI(e.amount)}</div>` : ''}</td>
             <td style="${dtlTd}color:var(--muted);white-space:normal;word-break:break-word;">${escH(c.notes || '—')}</td></tr>`}).join('')}</tbody>
         </table></div>`;
     }
-
     function invDetailPanel(g, totalIn) {
       const items = [...g.items].sort((a, b) => String(a.transferDate || '').localeCompare(String(b.transferDate || '')) || ((a.sn || 0) - (b.sn || 0)));
       let cum = 0;
