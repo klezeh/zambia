@@ -275,10 +275,15 @@
     .theme-select{height:28px;max-width:82px;padding:0 6px;background:var(--surface2);border:1px solid var(--border);border-radius:7px;color:var(--text);font-size:9px;font-weight:700;cursor:pointer}
     .sortable-th{cursor:pointer;user-select:none;white-space:nowrap;transition:background 0.15s,color 0.15s}
     .sortable-th:hover{background:color-mix(in srgb,var(--accent) 10%,var(--surface2));color:var(--text)!important}
-    /* Sticky table headings: the table scrolls inside its card so the header row stays in view */
-    .tbl-scroll{overflow:auto;-webkit-overflow-scrolling:touch;max-height:calc(100vh - 250px);min-height:200px}
+    /* Sticky table headings: header row sticks under the top bar once the page scrolls past it */
+    .tbl-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
     .tbl-scroll thead th{position:sticky;top:0;z-index:3;background:var(--surface2);box-shadow:inset 0 -1px 0 var(--border)}
-    @media(max-width:768px){.tbl-scroll{max-height:calc(100vh - 290px)}}
+    @media(min-width:769px){
+      .tbl-card{overflow:clip!important}
+      .tbl-scroll{overflow:visible}
+      .tbl-scroll thead th{top:118px}
+    }
+    @media(max-width:768px){.tbl-scroll{overflow:auto;max-height:calc(100vh - 290px);min-height:200px}}
     .sort-mark{font-size:8px;margin-left:4px;opacity:0.8}
     .receipt-import-card{margin-bottom:14px;padding:12px 14px;background:var(--surface2);border:1px dashed var(--border);border-radius:10px}
     .receipt-import-btn{padding:8px 12px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:10px;font-weight:700;white-space:nowrap}
@@ -765,7 +770,7 @@
     </div>
     ${invRows.length ? `<div style="margin-bottom:20px;">
       <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-in">↓ IN</span> Funding Received (AED ${fmt(totalIn)}) · ${invRows.length} investor${invRows.length === 1 ? '' : 's'}</div>
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
+      <div class="tbl-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
         <div class="tbl-scroll">
         <table style="width:100%;min-width:560px;font-size:11px;">
           <thead><tr style="background:var(--surface2);">
@@ -788,7 +793,7 @@
 
     ${outRows.length ? `<div>
       <div style="font-size:12px;font-weight:700;color:var(--red);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-out">↑ OUT</span> Expenditures (AED ${fmt(outBase.reduce((s, r) => s + r.amountAED, 0))})</div>
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
+      <div class="tbl-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
         <div class="tbl-scroll">
         <table style="width:100%;min-width:780px;font-size:11px;">
           <thead><tr style="background:var(--surface2);">
@@ -1046,7 +1051,7 @@
       <div><div style="font-size:16px;font-weight:800;">Expense Records</div><div style="font-size:11px;color:var(--muted);">${baseRows.length} disbursements · Total: <strong style="color:var(--accent);">K ${fmtI(total)}</strong></div></div>
       ${isAdmin()?`<button onclick="tab='add';render();setTimeout(()=>togForm('exp'),50)" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:11px;font-weight:700;">+ Add Expense</button>`:''}
     </div>
-    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
+    <div class="tbl-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
       <div class="tbl-scroll">
       <table style="width:100%;min-width:700px;font-size:11px;">
         <thead><tr style="background:var(--surface2);">
