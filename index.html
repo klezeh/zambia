@@ -343,13 +343,18 @@
     const SUPABASE_URL='https://emwauwwyghwxqkyxujyl.supabase.co';
     const SUPABASE_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVtd2F1d3d5Z2h3eHFreXh1anlsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODI2Mzc2MTEsImV4cCI6MjA5ODIxMzYxMX0._LalYSBreLCpBkVT9S7YeUQrtjk3vko3dFh0aAxuBTk';
     const supa=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
-    let dbCache={cashflow:[],expenses:[]};
+    let dbCache={cashflow:[],expenses:[],income:[]};
     function getDB(){return dbCache}
     async function loadFromCloud(){
       const{data:cf}=await supa.from('cashflow').select('*').order('id');
       const{data:exp}=await supa.from('expenses').select('*').order('id');
       dbCache.cashflow=(cf||[]).map(r=>({id:r.id,sn:r.sn,type:r.type,partner:r.partner||'',amountAED:parseFloat(r.amount_aed)||0,transferDate:r.transfer_date||'',exchangeDate:r.exchange_date||'',exchRate:parseFloat(r.exch_rate)||0,zmwEquiv:parseFloat(r.zmw_equiv)||0,notes:r.notes||''}));
       dbCache.expenses=(exp||[]).map(r=>({id:r.id,date:r.date||'',amount:parseFloat(r.amount)||0,paidTo:r.paid_to||'',purpose:r.purpose||'',category:r.category||'',linkedCfId:r.linked_cf_id||null,linkedCfIds:r.linked_cf_ids||null}));
+      try {
+        const { data: inc, error: ierr } = await supa.from('income').select('*').order('sale_date', { ascending: false }).order('id', { ascending: false });
+        if (ierr) { incomeState.ready = false; incomeState.missing = ierr.code === 'PGRST205' || ierr.code === '42P01'; incomeState.error = incomeState.missing ? '' : (ierr.message || ''); dbCache.income = [] }
+        else { incomeState.ready = true; incomeState.missing = false; incomeState.error = ''; dbCache.income = (inc || []).map(mapIncome) }
+      } catch (e) { incomeState.ready = false; incomeState.missing = false; incomeState.error = (e && e.message) || ''; dbCache.income = [] }
       return dbCache;
     }
     async function addCashflow(rec){
@@ -381,9 +386,15 @@
       toast('✓ Data migrated to cloud!');
     }
     function nextId(a){return a.length?Math.max(...a.map(r=>r.id))+1:1}
+    // Funding order: an expense linked to ONE receipt is funded by that receipt first; expenses shared across receipts then use what is left
+    // (in id order, and the last receipt in the list takes any overflow). expAllocations() further down mirrors this exactly.
+    function allocOrder(expenses){
+      const ids=e=>e.linkedCfIds&&e.linkedCfIds.length?e.linkedCfIds:(e.linkedCfId?[e.linkedCfId]:[]);
+      return [...expenses.filter(e=>ids(e).length===1),...expenses.filter(e=>ids(e).length>1)];
+    }
     function getLinkedTotal(db,cfId){
       const allocations={};
-      db.expenses.forEach(e=>{
+      allocOrder(db.expenses).forEach(e=>{
         const cfIds=e.linkedCfIds&&e.linkedCfIds.length?e.linkedCfIds:(e.linkedCfId?[e.linkedCfId]:[]);
         if(!cfIds.length)return;
         if(cfIds.length===1){allocations[cfIds[0]]=(allocations[cfIds[0]]||0)+e.amount}else{
@@ -536,7 +547,7 @@
 
     function fmt(n) { return (n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
     function fmtI(n) { return (n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }
-    function render() { if (typeof gsClose === 'function') gsClose(); _allocCache = null; db = getDB(); document.getElementById('app').innerHTML = nav() + content(); document.getElementById('modal-root').innerHTML = '' }
+    function render() { if (typeof gsClose === 'function') gsClose(); _allocCache = null; _feeCache = null; db = getDB(); document.getElementById('app').innerHTML = nav() + content(); document.getElementById('modal-root').innerHTML = '' }
     function go(t) { tab = t; if (t === 'audit') auditLoad(); render() }
     const inputS = 'width:100%;padding:9px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;';
     function fld(l, inp) { return `<div><div style="font-size:10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:5px;">${l}</div>${inp}</div>` }
@@ -584,7 +595,7 @@
     // NAV
     // ═══════════════════════════════════════════════════════════════════════
     function nav() {
-      const allTabs = [{ id: 'dashboard', l: 'Dashboard', i: '📊' }, { id: 'cashflow', l: 'Cash Flow', i: '💰' }, { id: 'expenses', l: 'Expenses', i: '📋' }, { id: 'categories', l: 'Categories', i: '🗂️' }, { id: 'add', l: 'Add', i: '➕', admin: true }, { id: 'reports', l: 'Reports', i: '📄' }];
+      const allTabs = [{ id: 'dashboard', l: 'Dashboard', i: '📊' }, { id: 'cashflow', l: 'Cash Flow', i: '💰' }, { id: 'expenses', l: 'Expenses', i: '📋' }, { id: 'categories', l: 'Categories', i: '🗂️' }, { id: 'income', l: 'Income', i: '🌾' }, { id: 'add', l: 'Add', i: '➕', admin: true }, { id: 'reports', l: 'Reports', i: '📄' }];
       const ts = allTabs.filter(t => !t.admin || isAdmin());
       const linked=db.expenses.filter(e=>e.linkedCfId||(e.linkedCfIds&&e.linkedCfIds.length)).length;
       return `<nav class="app-nav" style="background:var(--surface);border-bottom:1px solid var(--border);padding:0 20px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:100;">
@@ -614,6 +625,7 @@
         case 'cashflow': return cashflowView();
         case 'expenses': return expensesView();
         case 'categories': return categoriesView();
+        case 'income': return incomeView();
         case 'audit': return isAdmin() ? auditView() : (tab = 'dashboard', dashboard());
         case 'add': return isAdmin()?addView():(tab='dashboard',dashboard());
         case 'reports': return reportsView();
@@ -626,6 +638,7 @@
     function dashboard() {
       const A = analytics(db);                 // all-time: balance, runway, unlinked
       const a = analytics(db, dashFilters());  // selected period
+      const dashFee = a.filteredCF.filter(r => r.type === 'out').reduce((s, r) => s + cfFeeAed(r), 0);
       const today = new Date(), iso = d => d.toISOString().slice(0, 10);
 
       // Runway: average weekly spend over the last 4 weeks (or less if the project is younger)
@@ -649,7 +662,7 @@
       const unlinked = A.unlinkedExp;
       const budgetTot = outRecs.reduce((s, x) => s + x.r.zmwEquiv, 0), usedTot = outRecs.reduce((s, x) => s + x.used, 0);
       const issues = over.length + unlinked.length;
-      const note = r => escH(String(r.notes || '').slice(0, 34)) || '—';
+      const note = r => escH(String(cfNote(r) || '').slice(0, 34)) || '—';
       const attCard = (title, color, body) => `<div style="background:linear-gradient(135deg,color-mix(in srgb,${color} 9%,transparent),transparent 70%),var(--surface2);border:1px solid color-mix(in srgb,${color} 28%,var(--border));border-left:3px solid ${color};border-radius:10px;padding:14px 16px;"><div style="font-size:11px;font-weight:800;color:${color};text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px;">${title}</div>${body}</div>`;
       const attRow = (id, left, right, color) => `<div onclick="openCF(${id})" style="display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:12px;cursor:pointer;"><span style="color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${left}</span><b style="color:${color};white-space:nowrap;">${right}</b></div>`;
       const none = '<div style="font-size:12px;color:var(--muted);">None</div>';
@@ -700,7 +713,7 @@
 
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px;">
       ${kpi('Total Funded', `AED ${fmt(a.totalIn)}`, 'in', '--text', a.inCount + ' transfers in')}
-      ${kpi('Total Spent', `AED ${fmt(a.totalOut)}`, 'out', '--text', a.outCount + ' transfers out')}
+      ${kpi('Total Spent', `AED ${fmt(a.totalOut)}`, 'out', '--text', a.outCount + ' transfers out' + (dashFee > 0 ? ' · incl. AED ' + fmtI(dashFee) + ' fees' : ''))}
       ${kpi('Balance', `AED ${fmt(A.balance)}`, 'wallet', A.balance >= 1000 ? '--text' : (A.balance >= 0 ? '--orange' : '--red'), A.balance >= 1000 ? 'All-time' : (A.balance >= 0 ? 'All-time · Low' : 'All-time · Overspent'))}
       ${kpi('ZMW Expenses', `K ${fmt(a.totalExp)}`, 'receipt', '--text', a.expCount + ' payments')}
       ${kpi('Runway', runway === null ? '—' : `${runway.toFixed(1)} weeks`, 'clock', runway === null ? '--text' : (runway < 4 ? '--red' : runway < 8 ? '--orange' : '--text'), burn > 0 ? `~AED ${fmtI(burn)} per week, last 4 weeks` : 'No recent spending')}
@@ -710,6 +723,8 @@
       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);">Funding used (all-time)</span><span style="font-size:13px;"><b style="color:${posColor};">${usedPct.toFixed(1)}%</b> <span style="color:var(--muted);">· AED ${fmtI(A.totalOut)} of AED ${fmtI(A.totalIn)} · AED ${fmtI(A.balance)} remaining</span></span></div>
       <div style="background:var(--surface2);border-radius:5px;height:9px;overflow:hidden;"><div style="background:${posColor};height:100%;width:${Math.min(100, usedPct).toFixed(1)}%;border-radius:5px;"></div></div>
     </div>
+
+    ${incomeStrip()}
 
     <div style="${card}margin-bottom:22px;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px;">
@@ -756,6 +771,7 @@
       const outBase = rows.filter(r => r.type === 'out');
       const cfVal = (r, group, key) => {
         if (key === 'used') return getLinkedTotal(db, r.id);
+        if (key === 'ref') return cfRef(r);
         return r[key];
       };
       const invMap = {};
@@ -768,6 +784,7 @@
       });
       const invRows = sortedCopy(Object.values(invMap), g => g[investorSort.key], investorSort.dir);
       const totalIn = inBase.reduce((s, r) => s + (r.amountAED || 0), 0);
+      const outTotal = outBase.reduce((s, r) => s + (r.amountAED || 0), 0), outFee = outBase.reduce((s, r) => s + cfFeeAed(r), 0);
       const outRows = sortedCopy(outBase, r => cfVal(r,'out',cashflowSort.out.key), cashflowSort.out.dir);
       const thS = 'padding:10px 12px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
       return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
@@ -799,18 +816,19 @@
     </div>`: ''}
 
     ${outRows.length ? `<div>
-      <div style="font-size:12px;font-weight:700;color:var(--red);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-out">↑ OUT</span> Expenditures (AED ${fmt(outBase.reduce((s, r) => s + r.amountAED, 0))})</div>
+      <div style="font-size:12px;font-weight:700;color:var(--red);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-out">↑ OUT</span> Expenditures (AED ${fmt(outTotal)}${outFee > 0 ? ` · incl. AED ${fmt(outFee)} transaction fees` : ''})</div>
+      ${monthlyCashOutHtml(outBase)}
       <div class="tbl-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
         <div class="tbl-scroll">
-        <table style="width:100%;min-width:780px;font-size:11px;">
+        <table style="width:100%;min-width:920px;font-size:11px;">
           <thead><tr style="background:var(--surface2);">
-            ${sortTh('SN','out','sn',thS)}${sortTh('AED','out','amountAED',thS,'text-align:right;')}${sortTh('Exch Date','out','exchangeDate',thS,'text-align:center;')}${sortTh('Rate','out','exchRate',thS,'text-align:center;')}${sortTh('ZMW','out','zmwEquiv',thS,'text-align:right;')}${sortTh('Used','out','used',thS,'text-align:right;')}${sortTh('Notes','out','notes',thS)}<th style="${thS}text-align:center;">Actions</th>
+            ${sortTh('SN','out','sn',thS)}${sortTh('AED','out','amountAED',thS,'text-align:right;')}${sortTh('Exch Date','out','exchangeDate',thS,'text-align:center;')}${sortTh('Rate','out','exchRate',thS,'text-align:center;')}${sortTh('ZMW','out','zmwEquiv',thS,'text-align:right;')}${sortTh('Used','out','used',thS,'text-align:right;')}${sortTh('Receipt Ref','out','ref',thS)}${sortTh('Notes','out','notes',thS)}<th style="${thS}text-align:center;">Actions</th>
           </tr></thead>
           <tbody>${outRows.map((r, i) => {
         const used = getLinkedTotal(db, r.id);
         const over = used > (r.zmwEquiv || 0) && (r.zmwEquiv || 0) > 0;
         const linked = expensesForCF(r.id);
-        const feeK = db.expenses.filter(e => e.linkedCfId === r.id && categoryKey(e.category) === 'transaction fee').reduce((s, e) => s + (e.amount || 0), 0);
+        const feeK = cfFeeZmw(r);
         return `<tr onclick="toggleDtl('cfd-${r.id}',this)" title="Click to see linked expenses" style="border-bottom:1px solid var(--border);cursor:pointer;${i % 2 ? 'background:var(--surface2);' : ''}">
             <td style="padding:9px 12px;color:var(--muted);white-space:nowrap;"><span class="chev" style="display:inline-block;width:12px;color:var(--accent);">▸</span>${r.sn || r.id}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;">${fmt(r.amountAED)}</td>
@@ -818,17 +836,79 @@
             <td style="padding:9px 12px;text-align:center;color:var(--purple);font-weight:600;">${r.exchRate || '—'}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;color:var(--orange);">${r.zmwEquiv ? fmtI(r.zmwEquiv) : '—'}${feeK > 0 ? `<div style="font-weight:400;font-size:10px;color:var(--muted);white-space:nowrap;">incl. K ${fmtI(feeK)} fee</div>` : ''}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;color:${over ? 'var(--red)' : 'var(--accent)'};">${fmtI(used)}${over ? ' ⚠' : ''}</td>
-            <td style="padding:9px 12px;color:var(--muted);font-size:10px;min-width:220px;white-space:normal;word-break:break-word;">${escH(r.notes || '—')}</td>
+            <td style="padding:9px 12px;white-space:nowrap;font-size:11px;">${cfRef(r) ? escH(cfRef(r)) : '<span style="color:var(--muted);">—</span>'}</td>
+            <td style="padding:9px 12px;color:var(--muted);font-size:10px;min-width:220px;white-space:normal;word-break:break-word;">${escH(cfNote(r) || '—')}</td>
             <td onclick="event.stopPropagation()" style="padding:9px 12px;text-align:center;white-space:nowrap;cursor:default;">
               ${actBtns(`editCF(${r.id})`,`delRec('cashflow',${r.id})`)}
             </td>
           </tr>
-          <tr id="cfd-${r.id}" style="display:none;"><td colspan="8" style="padding:0;background:var(--bg);border-bottom:1px solid var(--border);">${cfDetailPanel(r, linked, used)}</td></tr>`}).join('')}</tbody>
+          <tr id="cfd-${r.id}" style="display:none;"><td colspan="9" style="padding:0;background:var(--bg);border-bottom:1px solid var(--border);">${cfDetailPanel(r, linked, used)}</td></tr>`}).join('')}</tbody>
         </table>
         </div>
       </div>
     </div>`: ''}
   </div>`}
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // RECEIPT REFERENCE + TRANSACTION FEES (derived from notes and fee expenses)
+    // ═══════════════════════════════════════════════════════════════════════
+    function cfRef(r) {
+      const n = String((r && r.notes) || '');
+      let m = /\bRef\s+(R\d{2}(?:\s\d{3}){3})/.exec(n);
+      if (!m) m = /\bRef[:\s]+([A-Za-z0-9][A-Za-z0-9-]{5,})/.exec(n);
+      return m ? m[1].trim() : '';
+    }
+    function cfNote(r) {
+      let n = String((r && r.notes) || '');
+      n = n.replace(/\bRef\s+R\d{2}(?:\s\d{3}){3}/g, '').replace(/\bRef[:\s]+[A-Za-z0-9][A-Za-z0-9-]{5,}/g, '');
+      n = n.replace(/(\s*[·|]\s*){2,}/g, ' · ').replace(/\s{2,}/g, ' ').replace(/^[\s·|\-]+|[\s·|\-]+$/g, '');
+      return n.trim();
+    }
+    function isFeeExpense(e) { return categoryKey(e.category) === 'transaction fee' || categoryKey(e.paidTo) === 'transaction fee' }
+    let _feeCache = null;
+    function cfFeeMap() {
+      if (_feeCache) return _feeCache;
+      const m = {};
+      db.expenses.forEach(e => { if (!isFeeExpense(e)) return; const id = e.linkedCfId || (e.linkedCfIds && e.linkedCfIds[0]); if (id) m[id] = (m[id] || 0) + (e.amount || 0) });
+      return (_feeCache = m);
+    }
+    function cfFeeZmw(r) { return cfFeeMap()[r.id] || 0 }
+    function cfFeeAed(r) {
+      const z = cfFeeZmw(r); if (!(z > 0)) return 0;
+      const rate = r.exchRate > 0 ? r.exchRate : (r.amountAED > 0 && r.zmwEquiv > 0 ? r.zmwEquiv / r.amountAED : 0);
+      return rate > 0 ? Math.round(z / rate * 100) / 100 : 0;
+    }
+    let cashMonthlyOpen = true;
+    function toggleMonthly() { cashMonthlyOpen = !cashMonthlyOpen; render() }
+    function monthlyCashOutHtml(outRows) {
+      const m = {};
+      outRows.forEach(r => {
+        const k = String(r.exchangeDate || '').slice(0, 7) || 'none';
+        const g = m[k] || (m[k] = { n: 0, total: 0, fee: 0, feeZmw: 0 });
+        g.n++; g.total += Math.round((r.amountAED || 0) * 100); g.fee += Math.round(cfFeeAed(r) * 100); g.feeZmw += Math.round(cfFeeZmw(r) * 100); // cents, so totals add up exactly
+      });
+      const keys = Object.keys(m).sort().reverse();
+      if (!keys.length) return '';
+      // grand totals use the same plain sums as the page header and dashboard, so all three always agree
+      const grand = outRows.reduce((s, r) => s + (r.amountAED || 0), 0), grandFee = outRows.reduce((s, r) => s + cfFeeAed(r), 0), grandFeeZmw = outRows.reduce((s, r) => s + cfFeeZmw(r), 0);
+      const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const label = k => k === 'none' ? 'No date' : MON[+k.slice(5, 7) - 1] + ' ' + k.slice(0, 4);
+      const tot = keys.reduce((t, k) => ({ n: t.n + m[k].n, total: t.total + m[k].total, fee: t.fee + m[k].fee, feeZmw: t.feeZmw + m[k].feeZmw }), { n: 0, total: 0, fee: 0, feeZmw: 0 });
+      const th = 'padding:8px 14px;text-align:right;color:var(--muted);font-weight:700;font-size:10px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);white-space:nowrap;';
+      const td = 'padding:8px 14px;text-align:right;border-bottom:1px solid var(--border);white-space:nowrap;';
+      const dash = '<span style="color:var(--muted);">—</span>';
+      return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:12px;overflow:hidden;">
+        <div onclick="toggleMonthly()" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;cursor:pointer;">
+          <div><span style="font-size:12px;font-weight:700;">Cash out by month</span> <span style="font-size:11px;color:var(--muted);">· expenses and transaction fees</span></div>
+          <span style="color:var(--accent);">${cashMonthlyOpen ? '▾' : '▸'}</span>
+        </div>
+        ${cashMonthlyOpen ? `<div style="overflow-x:auto;border-top:1px solid var(--border);"><table style="width:100%;font-size:12px;min-width:640px;">
+          <thead><tr style="background:var(--surface2);"><th style="${th}text-align:left;">Month</th><th style="${th}">Transfers</th><th style="${th}">Expenses (AED)</th><th style="${th}">Transaction fees (AED)</th><th style="${th}">Fees (ZMW)</th><th style="${th}">Total charged (AED)</th></tr></thead>
+          <tbody>${keys.map(k => { const g = m[k]; return `<tr><td style="${td}text-align:left;font-weight:600;">${label(k)}</td><td style="${td}color:var(--muted);">${g.n}</td><td style="${td}">${fmt((g.total - g.fee) / 100)}</td><td style="${td}">${g.fee > 0 ? fmt(g.fee / 100) : dash}</td><td style="${td}color:var(--muted);">${g.feeZmw > 0 ? fmt(g.feeZmw / 100) : dash}</td><td style="${td}font-weight:700;">${fmt(g.total / 100)}</td></tr>` }).join('')}
+          <tr style="background:var(--bg);"><td style="${td}text-align:left;font-weight:800;border-bottom:none;">TOTAL</td><td style="${td}color:var(--muted);font-weight:700;border-bottom:none;">${tot.n}</td><td style="${td}font-weight:800;border-bottom:none;">${fmt(grand - grandFee)}</td><td style="${td}font-weight:800;border-bottom:none;">${fmt(grandFee)}</td><td style="${td}font-weight:700;color:var(--muted);border-bottom:none;">${fmt(grandFeeZmw)}</td><td style="${td}font-weight:900;border-bottom:none;">${fmt(grand)}</td></tr></tbody>
+        </table></div>` : ''}
+      </div>`;
+    }
 
     // ═══════════════════════════════════════════════════════════════════════
     // LINKED-RECORD DETAIL PANELS (expand on row click)
@@ -844,12 +924,12 @@
     }
     const dtlTh = 'padding:6px 10px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
     const dtlTd = 'padding:7px 10px;border-bottom:1px solid var(--border);vertical-align:top;';
-    // Same first-come order the budget maths uses (see getLinkedTotal): how much of each expense is funded by each receipt
+    // Same funding order as getLinkedTotal (single-receipt expenses first, then shared ones): how much of each expense each receipt funds
     let _allocCache = null;
     function expAllocations() {
       if (_allocCache) return _allocCache;
       const alloc = {}, used = {};
-      db.expenses.forEach(e => {
+      allocOrder(db.expenses).forEach(e => {
         const ids = expCfIds(e); if (!ids.length) return;
         const m = alloc[e.id] = {};
         if (ids.length === 1) { m[ids[0]] = e.amount; used[ids[0]] = (used[ids[0]] || 0) + e.amount; return }
@@ -870,6 +950,7 @@
       const budget = r.zmwEquiv || 0, rem = budget - used;
       const head = `<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:10px;font-size:10px;color:var(--muted);">
         <strong style="font-size:11px;">Linked expenses (${mine.length})</strong>
+        ${cfRef(r) ? `<span>Receipt ref: <b style="color:var(--text);">${escH(cfRef(r))}</b></span>` : ''}
         <span>Budget: <b style="color:var(--orange);">K ${fmtI(budget)}</b></span>
         <span>Spent: <b>K ${fmtI(used)}</b></span>
         <span>Remaining: <b style="color:${rem < 0 ? 'var(--red)' : 'var(--accent)'};">K ${fmtI(rem)}</b></span></div>`;
@@ -895,10 +976,11 @@
       const shown = cfs.filter(c => (al[c.id] || 0) > 0.005 || cfs.length === 1);
       return `<div style="padding:14px 16px 14px 36px;overflow-x:auto;">
         <div style="display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:10px;font-size:10px;color:var(--muted);"><strong style="font-size:11px;">Funded by (${shown.length})</strong>${warn}</div>
-        <table style="width:100%;font-size:10px;min-width:680px;">
-          <thead><tr><th style="${dtlTh}">SN</th><th style="${dtlTh}">Date</th><th style="${dtlTh}text-align:right;">AED</th><th style="${dtlTh}text-align:center;">Rate</th><th style="${dtlTh}text-align:right;">Budget (ZMW)</th><th style="${dtlTh}text-align:right;">Spent</th><th style="${dtlTh}text-align:right;">Remaining</th><th style="${dtlTh}text-align:right;">Covers this expense</th><th style="${dtlTh}">Notes</th></tr></thead>
+        <table style="width:100%;font-size:10px;min-width:780px;">
+          <thead><tr><th style="${dtlTh}">SN</th><th style="${dtlTh}">Receipt ref</th><th style="${dtlTh}">Date</th><th style="${dtlTh}text-align:right;">AED</th><th style="${dtlTh}text-align:center;">Rate</th><th style="${dtlTh}text-align:right;">Budget (ZMW)</th><th style="${dtlTh}text-align:right;">Spent</th><th style="${dtlTh}text-align:right;">Remaining</th><th style="${dtlTh}text-align:right;">Covers this expense</th><th style="${dtlTh}">Notes</th></tr></thead>
           <tbody>${shown.map(c => { const used = getLinkedTotal(db, c.id), rem = (c.zmwEquiv || 0) - used, part = al[c.id] || 0; return `<tr>
             <td style="${dtlTd}font-weight:700;">#${c.sn || c.id}</td>
+            <td style="${dtlTd}white-space:nowrap;">${escH(cfRef(c) || '—')}</td>
             <td style="${dtlTd}white-space:nowrap;">${escH(c.exchangeDate || '—')}</td>
             <td style="${dtlTd}text-align:right;">${fmt(c.amountAED)}</td>
             <td style="${dtlTd}text-align:center;color:var(--purple);">${c.exchRate || '—'}</td>
@@ -906,7 +988,7 @@
             <td style="${dtlTd}text-align:right;font-weight:700;color:${rem < 0 ? 'var(--red)' : 'var(--accent)'};">${fmtI(used)}</td>
             <td style="${dtlTd}text-align:right;font-weight:700;color:${rem < 0 ? 'var(--red)' : 'var(--muted)'};">${fmtI(rem)}</td>
             <td style="${dtlTd}text-align:right;font-weight:700;white-space:nowrap;">K ${fmtI(part)}${part < e.amount - 0.005 ? `<div style="font-weight:400;font-size:10px;color:var(--muted);">of K ${fmtI(e.amount)}</div>` : ''}</td>
-            <td style="${dtlTd}color:var(--muted);white-space:normal;word-break:break-word;">${escH(c.notes || '—')}</td></tr>`}).join('')}</tbody>
+            <td style="${dtlTd}color:var(--muted);white-space:normal;word-break:break-word;">${escH(cfNote(c) || '—')}</td></tr>`}).join('')}</tbody>
         </table></div>`;
     }
     function invDetailPanel(g, totalIn) {
@@ -973,6 +1055,7 @@
       const pages = [['dashboard', 'Dashboard', 'overview summary runway attention balance'], ['cashflow', 'Cash Flow', 'funding investors partners expenditures receipts transfers'], ['expenses', 'Expenses', 'payments disbursements spending'], ['categories', 'Categories', 'category spend breakdown'], ['reports', 'Reports', 'export excel pdf filter download']];
       if (isAdmin()) pages.push(['add', 'Add record', 'new entry create receipt import']);
       if (isAdmin()) pages.push(['audit', 'Audit trail', 'history log changes who edited deleted created audit']);
+      pages.push(['income', 'Income', 'sales harvest crops buyers revenue receivable payments']);
       add('pages', 'Pages', pages.filter(p => hit((p[1] + ' ' + p[2]).toLowerCase())).map(p => ({ t: p[1], s: 'Open page', r: '', go: () => go(p[0]) })));
 
       const sn = id => { const c = db.cashflow.find(x => x.id === id); return c ? '#' + c.sn : '' };
@@ -980,13 +1063,16 @@
         .sort((a, b) => String(b.date).localeCompare(String(a.date))).map(r => ({ t: r.purpose || '(no purpose)', s: `${r.date} · ${r.paidTo || '—'} · ${r.category || 'Uncategorized'}`, r: 'K ' + fmtI(r.amount), go: () => openExpense(r.id) })));
 
       add('out', 'Expenditures (cash out)', db.cashflow.filter(r => r.type === 'out' && hit([('#' + r.sn), 'sn ' + r.sn, gsDate(r.exchangeDate), gsNum(r.amountAED), gsNum(r.zmwEquiv), r.exchRate, r.notes, 'expenditure cash out receipt transfer'].join(' ').toLowerCase()))
-        .sort((a, b) => (b.sn || 0) - (a.sn || 0)).map(r => ({ t: `#${r.sn} ${r.notes || ''}`.trim(), s: `${r.exchangeDate || '—'} · AED ${fmt(r.amountAED)} · rate ${r.exchRate || '—'}`, r: 'K ' + fmtI(r.zmwEquiv), go: () => openCF(r.id) })));
+        .sort((a, b) => (b.sn || 0) - (a.sn || 0)).map(r => ({ t: `#${r.sn} ${cfNote(r)}`.trim(), s: `${r.exchangeDate || '—'} · AED ${fmt(r.amountAED)} · rate ${r.exchRate || '—'}${cfRef(r) ? ' · ' + cfRef(r) : ''}`, r: 'K ' + fmtI(r.zmwEquiv), go: () => openCF(r.id) })));
 
       add('in', 'Funding received', db.cashflow.filter(r => r.type === 'in' && hit([r.partner, r.notes, gsDate(r.transferDate), gsNum(r.amountAED), '#' + r.sn, 'sn ' + r.sn, 'funding cash in investor transfer'].join(' ').toLowerCase()))
         .sort((a, b) => String(b.transferDate).localeCompare(String(a.transferDate))).map(r => ({ t: `${r.partner || 'Unknown'}${r.notes ? ' · ' + r.notes : ''}`, s: `${r.transferDate || '—'} · #${r.sn}`, r: 'AED ' + fmt(r.amountAED), go: () => openFunding(r.id) })));
 
       const inv = {}; db.cashflow.filter(r => r.type === 'in').forEach(r => { const n = String(r.partner || '').trim() || 'Unknown'; (inv[n.toLowerCase()] = inv[n.toLowerCase()] || { n, total: 0, c: 0 }); inv[n.toLowerCase()].total += r.amountAED || 0; inv[n.toLowerCase()].c++ });
       add('inv', 'Investors', Object.values(inv).filter(g => hit((g.n + ' investor partner funding').toLowerCase())).map(g => ({ t: g.n, s: `${g.c} transfer${g.c === 1 ? '' : 's'}`, r: 'AED ' + fmt(g.total), go: () => openInvestor(g.n) })));
+
+      add('income', 'Income', (db.income || []).filter(r => hit([gsDate(r.date), gsNum(r.amount), gsNum(r.received), r.item, r.buyer, r.ref, r.season, r.notes, incomeStatus(r), 'income sale harvest'].join(' ').toLowerCase()))
+        .sort((a, b) => String(b.date).localeCompare(String(a.date))).map(r => ({ t: `${r.item}${r.buyer ? ' · ' + r.buyer : ''}`, s: `${r.date} · ${incomeStatus(r)}${r.ref ? ' · ' + r.ref : ''}`, r: 'K ' + fmtI(r.amount), go: () => openIncomeRow(r.id) })));
 
       add('cats', 'Categories', categoryGroups(db.expenses).filter(g => hit((g.name + ' category').toLowerCase())).map(g => ({ t: g.name, s: `${g.count} expense${g.count === 1 ? '' : 's'}`, r: 'K ' + fmtI(g.total), go: () => openCategory(g.name) })));
       if (q.trim().startsWith('#')) groups.sort((x, y) => ((x.key === 'out' || x.key === 'in') ? 0 : 1) - ((y.key === 'out' || y.key === 'in') ? 0 : 1));
@@ -1061,6 +1147,200 @@
     })();
 
     // ═══════════════════════════════════════════════════════════════════════
+    // INCOME PORTAL: crop sales and other farm income (ZMW)
+    // ═══════════════════════════════════════════════════════════════════════
+    const INCOME_SQL = "-- Income portal for the Crops Farming Cashflow dashboard\n-- Run once in Supabase: SQL Editor > New query > paste > Run.\n-- Safe to run again.\n--\n-- What it does\n--   * Creates the income table: crop sales and other farm income, in ZMW (K).\n--   * Everyone signed in can read it. Only dashboard admins can add, edit or delete.\n--   * If the audit trail is already set up, income changes are logged there too.\n\ncreate table if not exists public.income (\n  id           bigint generated always as identity primary key,\n  sale_date    date not null,\n  income_type  text not null default 'Crop sale' check (income_type in ('Crop sale', 'Other income')),\n  item         text not null,\n  buyer        text,\n  quantity     numeric(14,3),\n  unit         text,\n  unit_price   numeric(14,2),\n  amount       numeric(14,2) not null check (amount >= 0),\n  received     numeric(14,2) not null default 0 check (received >= 0),\n  reference    text,\n  season       text,\n  notes        text,\n  created_at   timestamptz not null default now()\n);\n\ncreate index if not exists income_sale_date_idx on public.income (sale_date desc, id desc);\n\nalter table public.income enable row level security;\n\n-- Is the signed-in user a dashboard admin? (security definer so it can read user_roles)\ncreate or replace function public.farm_is_admin()\nreturns boolean\nlanguage sql\nstable\nsecurity definer\nset search_path = public\nas $$\n  select exists (\n    select 1\n    from public.user_roles\n    where email = (auth.jwt() ->> 'email')\n      and role = 'admin'\n  );\n$$;\n\nrevoke all on public.income from anon;\ngrant select, insert, update, delete on public.income to authenticated;\n\ndrop policy if exists income_read on public.income;\ncreate policy income_read\n  on public.income\n  for select\n  to authenticated\n  using (true);\n\ndrop policy if exists income_admin_write on public.income;\ncreate policy income_admin_write\n  on public.income\n  for all\n  to authenticated\n  using (public.farm_is_admin())\n  with check (public.farm_is_admin());\n\n-- Log income changes in the audit trail, if it has been set up.\ndo $$\nbegin\n  if to_regproc('public.audit_row') is not null then\n    drop trigger if exists audit_income on public.income;\n    create trigger audit_income\n      after insert or update or delete on public.income\n      for each row execute function public.audit_row();\n  end if;\nend;\n$$;\n\nnotify pgrst, 'reload schema';\n";
+    let incomeState = { ready: false, missing: false, error: '' };
+    let incomeFilter = { season: 'all', item: 'all', status: 'all' };
+    const INCOME_UNITS = ['kg', 'tonne', '50 kg bag', '90 kg bag', 'bale', 'litre', 'crate', 'each'];
+    const INCOME_CROPS = ['Maize', 'Soya beans', 'Sunflower', 'Groundnuts', 'Wheat', 'Beans', 'Cotton', 'Vegetables'];
+    const INCOME_OTHER = ['Maize stover', 'Equipment hire', 'Grant or subsidy', 'Land rental'];
+    const INCOME_STATUS_COLOR = { 'Paid': 'var(--accent)', 'Part paid': 'var(--orange)', 'Unpaid': 'var(--red)' };
+    function mapIncome(r) { return { id: r.id, date: r.sale_date || '', type: r.income_type || 'Crop sale', item: r.item || '', buyer: r.buyer || '', qty: parseFloat(r.quantity) || 0, unit: r.unit || '', price: parseFloat(r.unit_price) || 0, amount: parseFloat(r.amount) || 0, received: parseFloat(r.received) || 0, ref: r.reference || '', season: r.season || '', notes: r.notes || '' } }
+    // Farming season runs from 1 October: a sale on 12 Jun 2027 belongs to 2026/27
+    function incomeSeason(d) { const m = /^(\d{4})-(\d{2})/.exec(d || ''); if (!m) return ''; const y = +m[1]; return +m[2] >= 10 ? `${y}/${String(y + 1).slice(2)}` : `${y - 1}/${String(y).slice(2)}` }
+    function incomeStatus(r) { const a = r.amount || 0, c = r.received || 0; return c >= a - 0.005 ? 'Paid' : c > 0.005 ? 'Part paid' : 'Unpaid' }
+    function incomeBalance(r) { return Math.max(0, (r.amount || 0) - (r.received || 0)) }
+    function incomeSeasonOf(r) { return r.season || incomeSeason(r.date) }
+    function incomeFiltered() {
+      const f = incomeFilter;
+      return (db.income || []).filter(r => (f.season === 'all' || incomeSeasonOf(r) === f.season) && (f.item === 'all' || categoryKey(r.item) === categoryKey(f.item)) && (f.status === 'all' || incomeStatus(r) === f.status));
+    }
+    function setIncomeFilter(k, v) { incomeFilter[k] = v; render() }
+    function qtyText(q, u) { return fmtQty(q) + (u ? (/^\d/.test(u) ? ' × ' : ' ') + u : '') }
+    function fmtQty(n) { return (Math.round((n || 0) * 1000) / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 }) }
+    async function addIncomeDB(p) { const { data, error } = await supa.from('income').insert(p).select().single(); if (error) throw error; return data }
+    async function updateIncomeDB(id, p) { const { error } = await supa.from('income').update(p).eq('id', id); if (error) throw error }
+    async function incomeReload() { await loadFromCloud(); render() }
+    function openIncomeRow(id) { incomeFilter = { season: 'all', item: 'all', status: 'all' }; tab = 'income'; render(); setTimeout(() => flashRow(document.getElementById('inc-' + id)), 60) }
+    function editIncome(id) { incomeForm(id) }
+
+    function incomeStrip() {
+      if (!incomeState.ready || !(db.income || []).length) return '';
+      const rows = db.income, sales = rows.reduce((s, r) => s + r.amount, 0), got = rows.reduce((s, r) => s + Math.min(r.received, r.amount), 0), owed = rows.reduce((s, r) => s + incomeBalance(r), 0);
+      const exp = db.expenses.reduce((s, r) => s + (r.amount || 0), 0), pct = exp > 0 ? sales / exp * 100 : 0;
+      return `<div onclick="go('income')" title="Open Income" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px 20px;margin-bottom:22px;cursor:pointer;">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);">Income (all-time)</span><span style="font-size:13px;"><b>K ${fmtI(sales)}</b> <span style="color:var(--muted);">sales · K ${fmtI(got)} received · K ${fmtI(owed)} outstanding · costs recovered </span><b>${pct.toFixed(1)}%</b></span></div>
+      <div style="background:var(--surface2);border-radius:5px;height:9px;overflow:hidden;"><div style="background:var(--accent);height:100%;width:${Math.min(100, pct).toFixed(1)}%;border-radius:5px;"></div></div>
+    </div>`;
+    }
+
+    function incomeSetupView() {
+      const box = 'background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:22px;';
+      if (!isAdmin()) return `<div style="padding:24px;max-width:860px;margin:0 auto;"><div style="font-size:20px;font-weight:700;margin-bottom:14px;">Income</div><div style="${box}font-size:12px;color:var(--muted);">The income portal has not been set up yet. Ask an administrator to finish the one-time setup.</div></div>`;
+      return `<div style="padding:24px;max-width:860px;margin:0 auto;">
+    <div style="font-size:20px;font-weight:700;margin-bottom:14px;">Income</div>
+    <div style="${box}">
+      <div style="font-size:14px;font-weight:700;margin-bottom:6px;">One-time database setup needed</div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.7;margin-bottom:12px;">The income table does not exist in your Supabase project yet. Once it is created you can record crop sales and other farm income, track what buyers still owe, and see how much of your costs the income has recovered. Everyone signed in can read it; only admins can add or change entries.</div>
+      <ol style="font-size:12px;line-height:2;padding-left:20px;margin-bottom:14px;">
+        <li>Click <b>Copy setup SQL</b>.</li>
+        <li>In Supabase open <b>SQL Editor</b>, then <b>New query</b>, and paste.</li>
+        <li>Click <b>Run</b>, come back here and click <b>Check again</b>.</li>
+      </ol>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button onclick="incomeCopySql()" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:12px;font-weight:700;">Copy setup SQL</button>
+        <button onclick="incomeReload()" style="background:var(--surface2);color:var(--text);border:1px solid var(--border);padding:9px 18px;border-radius:8px;font-size:12px;font-weight:600;">Check again</button>
+      </div>
+      <details style="margin-top:16px;"><summary style="cursor:pointer;font-size:12px;color:var(--muted);">Show the SQL</summary><pre style="margin-top:10px;padding:12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:11px;line-height:1.5;overflow:auto;max-height:340px;white-space:pre;">${escH(INCOME_SQL)}</pre></details>
+    </div></div>`;
+    }
+    function incomeCopySql() {
+      const done = () => toast('✓ SQL copied');
+      const fallback = () => { const t = document.createElement('textarea'); t.value = INCOME_SQL; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done() } catch (e) { toast('Copy failed: open "Show the SQL" and copy it by hand') } t.remove() };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(INCOME_SQL).then(done, fallback); else fallback();
+    }
+
+    function incomeView() {
+      if (incomeState.missing) return incomeSetupView();
+      const card = 'background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;';
+      if (!incomeState.ready) return `<div style="padding:24px;max-width:860px;margin:0 auto;"><div style="font-size:20px;font-weight:700;margin-bottom:14px;">Income</div><div style="${card}font-size:12px;color:var(--muted);">Income could not be loaded${incomeState.error ? ': ' + escH(incomeState.error) : ''}. <button onclick="incomeReload()" style="margin-left:8px;background:var(--surface2);color:var(--text);border:1px solid var(--border);padding:6px 14px;border-radius:6px;font-size:11px;font-weight:600;">Try again</button></div></div>`;
+      const all = db.income || [], rows = incomeFiltered();
+      const add = isAdmin() ? `<button onclick="incomeForm()" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:11px;font-weight:700;">+ Record sale</button>` : '';
+      if (!all.length) return `<div style="padding:24px;max-width:860px;margin:0 auto;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><div style="font-size:20px;font-weight:700;">Income</div>${add}</div><div style="${card}text-align:center;padding:40px 20px;"><div style="font-size:14px;font-weight:700;margin-bottom:6px;">No income recorded yet</div><div style="font-size:12px;color:var(--muted);line-height:1.7;">Record crop sales and other farm income here. You will see what each crop earned, what buyers still owe, and how much of your costs the income has recovered.</div></div></div>`;
+      const sum = (a, f) => a.reduce((s, r) => s + f(r), 0);
+      const total = sum(rows, r => r.amount), got = sum(rows, r => Math.min(r.received, r.amount)), owed = sum(rows, incomeBalance);
+      const expAll = sum(db.expenses, e => e.amount || 0), salesAll = sum(all, r => r.amount), net = salesAll - expAll, pct = expAll > 0 ? salesAll / expAll * 100 : 0;
+      const seasons = [...new Set(all.map(incomeSeasonOf).filter(Boolean))].sort().reverse();
+      const items = [...new Set(all.map(r => r.item).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      const sel = (key, opts) => `<select onchange="setIncomeFilter('${key}',this.value)" style="${inputS}width:auto;min-width:150px;">${opts.map(([v, l]) => `<option value="${escH(v)}" ${incomeFilter[key] === v ? 'selected' : ''}>${escH(l)}</option>`).join('')}</select>`;
+      // by item
+      const grp = {};
+      rows.forEach(r => { const u = r.qty > 0 ? r.unit : ''; const k = categoryKey(r.item) + '|' + u; const x = grp[k] || (grp[k] = { item: r.item, unit: u, qty: 0, amount: 0, n: 0 }); x.qty += r.qty || 0; x.amount += r.amount; x.n++ });
+      const groups = Object.values(grp).sort((a, b) => b.amount - a.amount), gmax = groups.length ? groups[0].amount : 1;
+      // outstanding
+      const dueRows = rows.filter(r => incomeBalance(r) > 0.005).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      const days = d => Math.max(0, Math.floor((Date.now() - new Date(d + 'T12:00:00').getTime()) / 864e5));
+      const thS = 'padding:10px 14px;text-align:left;color:var(--muted);font-weight:700;font-size:10px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);white-space:nowrap;';
+      const td = 'padding:10px 14px;vertical-align:top;';
+      const sorted = [...rows].sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.id - a.id);
+      const R = 'text-align:right;';
+      const ledger = rows.length ? `<div class="tbl-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;"><div class="tbl-scroll"><table style="width:100%;min-width:1020px;font-size:12px;">
+        <thead><tr style="background:var(--surface2);"><th style="${thS}">Date</th><th style="${thS}">Item</th><th style="${thS}">Buyer</th><th style="${thS}${R}">Quantity</th><th style="${thS}${R}">Unit price (K)</th><th style="${thS}${R}">Amount (K)</th><th style="${thS}${R}">Received (K)</th><th style="${thS}${R}">Balance (K)</th><th style="${thS}">Status</th><th style="${thS}">Reference</th>${isAdmin() ? `<th style="${thS}text-align:center;">Actions</th>` : ''}</tr></thead>
+        <tbody>${sorted.map((r, i) => { const st = incomeStatus(r), c = INCOME_STATUS_COLOR[st], bal = incomeBalance(r); return `<tr id="inc-${r.id}" style="border-bottom:1px solid var(--border);${i % 2 ? 'background:var(--surface2);' : ''}">
+          <td style="${td}white-space:nowrap;">${escH(r.date)}</td>
+          <td style="${td}"><div style="font-weight:700;">${escH(r.item)}${r.type === 'Other income' ? ' <span style="font-weight:500;font-size:11px;color:var(--muted);">other income</span>' : ''}</div>${r.notes ? `<div style="font-size:11px;color:var(--muted);white-space:normal;word-break:break-word;max-width:320px;">${escH(r.notes)}</div>` : ''}</td>
+          <td style="${td}">${escH(r.buyer || '—')}</td>
+          <td style="${td}${R}white-space:nowrap;">${r.qty > 0 ? escH(qtyText(r.qty, r.unit)) : '—'}</td>
+          <td style="${td}${R}">${r.price > 0 ? fmt(r.price) : '—'}</td>
+          <td style="${td}${R}font-weight:700;">${fmt(r.amount)}</td>
+          <td style="${td}${R}">${fmt(Math.min(r.received, r.amount))}</td>
+          <td style="${td}${R}font-weight:700;color:${bal > 0.005 ? 'var(--orange)' : 'var(--muted)'};">${bal > 0.005 ? fmt(bal) : '—'}</td>
+          <td style="${td}"><span style="display:inline-block;padding:2px 9px;border-radius:12px;font-size:11px;font-weight:700;color:${c};background:color-mix(in srgb,${c} 14%,transparent);white-space:nowrap;">${st}</span></td>
+          <td style="${td}white-space:nowrap;">${escH(r.ref || '—')}</td>
+          ${isAdmin() ? `<td style="${td}text-align:center;white-space:nowrap;">${actBtns(`editIncome(${r.id})`, `delRec('income',${r.id})`)}</td>` : ''}</tr>` }).join('')}
+          <tr style="background:var(--bg);"><td colspan="5" style="padding:11px 14px;font-weight:800;">TOTAL (${rows.length} ${rows.length === 1 ? 'entry' : 'entries'})</td><td style="padding:11px 14px;${R}font-weight:900;">${fmt(total)}</td><td style="padding:11px 14px;${R}font-weight:700;">${fmt(got)}</td><td style="padding:11px 14px;${R}font-weight:800;color:${owed > 0.005 ? 'var(--orange)' : 'var(--muted)'};">${owed > 0.005 ? fmt(owed) : '—'}</td><td colspan="${isAdmin() ? 3 : 2}"></td></tr></tbody></table></div></div>` : `<div style="${card}text-align:center;font-size:12px;color:var(--muted);">No income matches these filters.</div>`;
+      const title = t => `<div style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;"><span style="width:3px;height:15px;border-radius:2px;background:var(--accent);"></span>${t}</div>`;
+      return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;gap:12px;flex-wrap:wrap;">
+      <div><div style="font-size:20px;font-weight:700;">Income</div><div style="font-size:12px;color:var(--muted);margin-top:2px;">Crop sales and other farm income in ZMW · costs and net result are all-time</div></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${sel('season', [['all', 'All seasons'], ...seasons.map(x => [x, 'Season ' + x])])}${sel('item', [['all', 'All items'], ...items.map(x => [x, x])])}${sel('status', [['all', 'All payments'], ['Paid', 'Paid'], ['Part paid', 'Part paid'], ['Unpaid', 'Unpaid']])}${add}</div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:14px;">
+      ${kpi('Total Income', `K ${fmt(total)}`, 'in', '--text', rows.length + (rows.length === 1 ? ' entry' : ' entries'))}
+      ${kpi('Received', `K ${fmt(got)}`, 'wallet', '--text', total > 0 ? (got / total * 100).toFixed(0) + '% of income' : '—')}
+      ${kpi('Outstanding', `K ${fmt(owed)}`, 'clock', owed > 0.005 ? '--orange' : '--text', dueRows.length ? dueRows.length + ' unpaid or part paid' : 'All paid')}
+      ${kpi('Expenses (all-time)', `K ${fmt(expAll)}`, 'receipt', '--text', db.expenses.length + ' payments')}
+      ${kpi('Net Result (all-time)', `${net < 0 ? '−' : ''}K ${fmt(Math.abs(net))}`, 'out', net < 0 ? '--red' : '--accent', net < 0 ? 'Sales below expenses' : 'Sales above expenses')}
+    </div>
+    <div style="${card}padding:14px 20px;margin-bottom:22px;">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);">Costs recovered (all-time)</span><span style="font-size:13px;"><b>${pct.toFixed(1)}%</b> <span style="color:var(--muted);">· K ${fmtI(salesAll)} of sales against K ${fmtI(expAll)} of expenses</span></span></div>
+      <div style="background:var(--surface2);border-radius:5px;height:9px;overflow:hidden;"><div style="background:var(--accent);height:100%;width:${Math.min(100, pct).toFixed(1)}%;border-radius:5px;"></div></div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:22px;align-items:start;">
+      <div style="${card}">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">${title('Income by Item')}<div style="font-size:12px;color:var(--muted);">${groups.length} item${groups.length === 1 ? '' : 's'}</div></div>
+        ${groups.length ? groups.map((g, i) => `<div style="margin-bottom:14px;"><div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:4px;"><span style="font-size:13px;font-weight:600;">${escH(g.item)}${g.unit ? ` <span style="color:var(--muted);font-weight:400;">· per ${escH(g.unit)}</span>` : ''}</span><span style="font-size:13px;white-space:nowrap;"><b>K ${fmtI(g.amount)}</b> <span style="color:var(--muted);font-size:12px;">${total > 0 ? (g.amount / total * 100).toFixed(1) : '0.0'}%</span></span></div>
+          <div style="background:var(--surface2);border-radius:3px;height:7px;overflow:hidden;margin-bottom:4px;"><div style="background:var(--accent);opacity:${Math.max(0.4, 0.95 - i * 0.11).toFixed(2)};height:100%;width:${(g.amount / (gmax || 1) * 100).toFixed(1)}%;border-radius:3px;"></div></div>
+          <div style="font-size:11px;color:var(--muted);">${g.qty > 0 ? `${escH(qtyText(g.qty, g.unit))} sold · average K ${fmt(g.amount / g.qty)} per ${escH(g.unit)}` : `${g.n} entr${g.n === 1 ? 'y' : 'ies'}`}</div></div>`).join('') : '<div style="font-size:12px;color:var(--muted);">No income in this selection.</div>'}
+      </div>
+      <div style="${card}">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">${title('Outstanding Payments')}<div style="font-size:12px;color:var(--muted);">K ${fmtI(owed)} owed</div></div>
+        ${dueRows.length ? dueRows.slice(0, 7).map(r => `<div onclick="openIncomeRow(${r.id})" style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);cursor:pointer;"><div style="min-width:0;"><div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escH(r.buyer || r.item)}</div><div style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escH(r.item)}${r.ref ? ' · ' + escH(r.ref) : ''} · ${days(r.date)} day${days(r.date) === 1 ? '' : 's'} ago</div></div><b style="font-size:13px;color:var(--orange);white-space:nowrap;">K ${fmtI(incomeBalance(r))}</b></div>`).join('') + (dueRows.length > 7 ? `<div style="font-size:11px;color:var(--muted);padding-top:8px;">+${dueRows.length - 7} more in the ledger below</div>` : '') : '<div style="font-size:12px;color:var(--muted);">Nothing outstanding. Every sale in this selection is paid in full.</div>'}
+      </div>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">${title('Income Ledger')}</div>
+    ${ledger}
+  </div>`;
+    }
+
+    // Add / edit form
+    function incomeForm(id) {
+      const r = id ? (db.income || []).find(x => x.id === id) : null;
+      const today = new Date().toISOString().slice(0, 10);
+      const v = r || { date: today, type: 'Crop sale', item: '', buyer: '', qty: '', unit: 'kg', price: '', amount: '', received: 0, ref: '', season: '', notes: '' };
+      const st = r ? incomeStatus(r) : 'Paid';
+      const stLabel = { 'Paid': 'Paid in full', 'Part paid': 'Part paid', 'Unpaid': 'Not yet paid' }[st];
+      const buyers = [...new Set((db.income || []).map(x => x.buyer).filter(Boolean))].sort();
+      const val = x => escH(x === 0 || x ? x : '');
+      document.getElementById('modal-root').innerHTML = `<div class="modal-overlay" onclick="closeModal(event)"><div class="modal-box" onclick="event.stopPropagation()">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;"><div style="font-size:15px;font-weight:800;">${r ? 'Edit income' : 'Record a sale'}</div><button onclick="closeM()" style="background:none;border:none;font-size:20px;color:var(--muted);">✕</button></div>
+      <datalist id="inc-items">${[...INCOME_CROPS, ...INCOME_OTHER].map(x => `<option value="${escH(x)}">`).join('')}</datalist>
+      <datalist id="inc-buyers">${buyers.map(x => `<option value="${escH(x)}">`).join('')}</datalist>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+        ${fld('Sale date', `<input id="inc-date" type="date" value="${val(v.date)}" style="${inputS}"/>`)}
+        ${fld('Type', `<select id="inc-type" style="${inputS}"><option ${v.type === 'Crop sale' ? 'selected' : ''}>Crop sale</option><option ${v.type === 'Other income' ? 'selected' : ''}>Other income</option></select>`)}
+        ${fld('Crop or item', `<input id="inc-item" list="inc-items" value="${val(v.item)}" placeholder="e.g. Maize" autocomplete="off" style="${inputS}"/>`)}
+        ${fld('Buyer', `<input id="inc-buyer" list="inc-buyers" value="${val(v.buyer)}" placeholder="Who bought it" autocomplete="off" style="${inputS}"/>`)}
+        ${fld('Quantity', `<input id="inc-qty" type="number" step="0.001" min="0" value="${val(v.qty || '')}" placeholder="0" oninput="incomeCalc()" style="${inputS}"/>`)}
+        ${fld('Unit', `<select id="inc-unit" style="${inputS}">${INCOME_UNITS.map(u => `<option ${v.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select>`)}
+        ${fld('Unit price (K)', `<input id="inc-price" type="number" step="0.01" min="0" value="${val(v.price || '')}" placeholder="0.00" oninput="incomeCalc()" style="${inputS}"/>`)}
+        ${fld('Total amount (K)', `<input id="inc-amount" type="number" step="0.01" min="0" value="${val(v.amount || '')}" placeholder="Quantity × unit price" style="${inputS}"/>`)}
+        ${fld('Payment', `<select id="inc-status" onchange="incomeStatusChange()" style="${inputS}">${['Paid in full', 'Part paid', 'Not yet paid'].map(x => `<option ${stLabel === x ? 'selected' : ''}>${x}</option>`).join('')}</select>`)}
+        <div id="inc-received-wrap" style="display:${st === 'Part paid' ? 'block' : 'none'};">${fld('Amount received (K)', `<input id="inc-received" type="number" step="0.01" min="0" value="${val(v.received || '')}" placeholder="0.00" style="${inputS}"/>`)}</div>
+        ${fld('Reference', `<input id="inc-ref" value="${val(v.ref)}" placeholder="Invoice, receipt or delivery note no." style="${inputS}"/>`)}
+        ${fld('Season', `<input id="inc-season" value="${val(v.season)}" placeholder="Auto from the date, e.g. 2026/27" style="${inputS}"/>`)}
+      </div>
+      <div style="margin-top:14px;">${fld('Notes', `<input id="inc-notes" value="${val(v.notes)}" placeholder="Grade, delivery, anything worth remembering" style="${inputS}"/>`)}</div>
+      <div id="inc-warn"></div>
+      <button onclick="saveIncome(${r ? r.id : 'null'})" style="margin-top:18px;width:100%;padding:12px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;">${r ? 'Save changes' : 'Save income'}</button>
+    </div></div>`;
+    }
+    function incomeCalc() {
+      const q = parseFloat(document.getElementById('inc-qty').value) || 0, p = parseFloat(document.getElementById('inc-price').value) || 0;
+      if (q > 0 && p > 0) document.getElementById('inc-amount').value = (Math.round(q * p * 100) / 100).toFixed(2);
+    }
+    function incomeStatusChange() {
+      const part = document.getElementById('inc-status').value === 'Part paid';
+      document.getElementById('inc-received-wrap').style.display = part ? 'block' : 'none';
+    }
+    async function saveIncome(id) {
+      const btn = event.target, g = i => document.getElementById(i);
+      const date = g('inc-date').value, item = g('inc-item').value.trim(), amount = parseFloat(g('inc-amount').value) || 0;
+      const qty = parseFloat(g('inc-qty').value) || 0, price = parseFloat(g('inc-price').value) || 0, st = g('inc-status').value;
+      const received = st === 'Paid in full' ? amount : st === 'Not yet paid' ? 0 : (parseFloat(g('inc-received').value) || 0);
+      const err = !date ? 'Choose the sale date.' : !item ? 'Enter the crop or income item.' : !(amount > 0) ? 'Enter the total amount, or the quantity and unit price.' : (st === 'Part paid' && !(received > 0 && received < amount)) ? 'For a part payment, enter an amount received that is more than 0 and less than the total.' : '';
+      if (err) { g('inc-warn').innerHTML = `<div class="warn-box">${err}</div>`; return }
+      btnLoad(btn);
+      const r2 = n => Math.round(n * 100) / 100;
+      const payload = { sale_date: date, income_type: g('inc-type').value, item, buyer: g('inc-buyer').value.trim() || null, quantity: qty > 0 ? qty : null, unit: qty > 0 ? g('inc-unit').value : null, unit_price: price > 0 ? price : null, amount: r2(amount), received: r2(received), reference: g('inc-ref').value.trim() || null, season: g('inc-season').value.trim() || incomeSeason(date), notes: g('inc-notes').value.trim() || null };
+      try {
+        if (id) await updateIncomeDB(id, payload); else await addIncomeDB(payload);
+        await loadFromCloud(); btnReset(btn); closeM(); toast('✓ Income saved'); render();
+      } catch (e) { btnReset(btn); g('inc-warn').innerHTML = `<div class="warn-box">Could not save: ${escH((e && e.message) || e)}</div>` }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
     // ACCOUNT MENU + AUDIT TRAIL
     // ═══════════════════════════════════════════════════════════════════════
     const ICON_LOGOUT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>';
@@ -1100,13 +1380,13 @@
     })();
 
     // Database setup for the audit log (also saved as audit_trail.sql next to the app source)
-    const AUDIT_SQL = "-- Audit trail for the Crops Farming Cashflow dashboard\n-- Run once in Supabase: SQL Editor > New query > paste > Run.\n-- Safe to run again (it only replaces the functions, triggers and policy).\n--\n-- What it does\n--   * Records every INSERT, UPDATE and DELETE on cashflow, expenses and user_roles.\n--   * Stores who did it (their login email), when, and the full row before and after.\n--   * Only dashboard admins can read the log. Nobody can edit or delete log rows from the app.\n--   * Changes made with the service key or the SQL editor are logged as \"system\".\n\ncreate table if not exists public.audit_log (\n  id          bigint generated always as identity primary key,\n  at          timestamptz not null default now(),\n  actor       text,\n  action      text not null check (action in ('INSERT', 'UPDATE', 'DELETE')),\n  table_name  text not null,\n  record_id   bigint,\n  old_data    jsonb,\n  new_data    jsonb\n);\n\ncreate index if not exists audit_log_at_idx    on public.audit_log (at desc, id desc);\ncreate index if not exists audit_log_table_idx on public.audit_log (table_name, record_id);\n\nalter table public.audit_log enable row level security;\n\n-- Is the signed-in user a dashboard admin? (security definer so it can read user_roles)\ncreate or replace function public.audit_is_admin()\nreturns boolean\nlanguage sql\nstable\nsecurity definer\nset search_path = public\nas $$\n  select exists (\n    select 1\n    from public.user_roles\n    where email = (auth.jwt() ->> 'email')\n      and role = 'admin'\n  );\n$$;\n\n-- Read access: admins only. No insert/update/delete rights for app users.\nrevoke all on public.audit_log from anon, authenticated;\ngrant select on public.audit_log to authenticated;\n\ndrop policy if exists audit_admin_read on public.audit_log;\ncreate policy audit_admin_read\n  on public.audit_log\n  for select\n  to authenticated\n  using (public.audit_is_admin());\n\n-- Trigger function: writes one log row per change.\ncreate or replace function public.audit_row()\nreturns trigger\nlanguage plpgsql\nsecurity definer\nset search_path = public\nas $$\ndeclare\n  who text := coalesce(nullif(auth.jwt() ->> 'email', ''), 'system (service key or SQL)');\nbegin\n  if tg_op = 'INSERT' then\n    insert into public.audit_log (actor, action, table_name, record_id, new_data)\n    values (who, 'INSERT', tg_table_name, (to_jsonb(new) ->> 'id')::bigint, to_jsonb(new));\n    return new;\n  elsif tg_op = 'UPDATE' then\n    if to_jsonb(new) is distinct from to_jsonb(old) then\n      insert into public.audit_log (actor, action, table_name, record_id, old_data, new_data)\n      values (who, 'UPDATE', tg_table_name, (to_jsonb(new) ->> 'id')::bigint, to_jsonb(old), to_jsonb(new));\n    end if;\n    return new;\n  else\n    insert into public.audit_log (actor, action, table_name, record_id, old_data)\n    values (who, 'DELETE', tg_table_name, (to_jsonb(old) ->> 'id')::bigint, to_jsonb(old));\n    return old;\n  end if;\nend;\n$$;\n\ndrop trigger if exists audit_cashflow   on public.cashflow;\ndrop trigger if exists audit_expenses   on public.expenses;\ndrop trigger if exists audit_user_roles on public.user_roles;\n\ncreate trigger audit_cashflow\n  after insert or update or delete on public.cashflow\n  for each row execute function public.audit_row();\n\ncreate trigger audit_expenses\n  after insert or update or delete on public.expenses\n  for each row execute function public.audit_row();\n\ncreate trigger audit_user_roles\n  after insert or update or delete on public.user_roles\n  for each row execute function public.audit_row();\n";
+    const AUDIT_SQL = "-- Audit trail for the Crops Farming Cashflow dashboard\n-- Run once in Supabase: SQL Editor > New query > paste > Run.\n-- Safe to run again (it only replaces the functions, triggers and policy).\n--\n-- What it does\n--   * Records every INSERT, UPDATE and DELETE on cashflow, expenses and user_roles.\n--   * Stores who did it (their login email), when, and the full row before and after.\n--   * Only dashboard admins can read the log. Nobody can edit or delete log rows from the app.\n--   * Changes made with the service key or the SQL editor are logged as \"system\".\n\ncreate table if not exists public.audit_log (\n  id          bigint generated always as identity primary key,\n  at          timestamptz not null default now(),\n  actor       text,\n  action      text not null check (action in ('INSERT', 'UPDATE', 'DELETE')),\n  table_name  text not null,\n  record_id   bigint,\n  old_data    jsonb,\n  new_data    jsonb\n);\n\ncreate index if not exists audit_log_at_idx    on public.audit_log (at desc, id desc);\ncreate index if not exists audit_log_table_idx on public.audit_log (table_name, record_id);\n\nalter table public.audit_log enable row level security;\n\n-- Is the signed-in user a dashboard admin? (security definer so it can read user_roles)\ncreate or replace function public.audit_is_admin()\nreturns boolean\nlanguage sql\nstable\nsecurity definer\nset search_path = public\nas $$\n  select exists (\n    select 1\n    from public.user_roles\n    where email = (auth.jwt() ->> 'email')\n      and role = 'admin'\n  );\n$$;\n\n-- Read access: admins only. No insert/update/delete rights for app users.\nrevoke all on public.audit_log from anon, authenticated;\ngrant select on public.audit_log to authenticated;\n\ndrop policy if exists audit_admin_read on public.audit_log;\ncreate policy audit_admin_read\n  on public.audit_log\n  for select\n  to authenticated\n  using (public.audit_is_admin());\n\n-- Trigger function: writes one log row per change.\ncreate or replace function public.audit_row()\nreturns trigger\nlanguage plpgsql\nsecurity definer\nset search_path = public\nas $$\ndeclare\n  who text := coalesce(nullif(auth.jwt() ->> 'email', ''), 'system (service key or SQL)');\nbegin\n  if tg_op = 'INSERT' then\n    insert into public.audit_log (actor, action, table_name, record_id, new_data)\n    values (who, 'INSERT', tg_table_name, (to_jsonb(new) ->> 'id')::bigint, to_jsonb(new));\n    return new;\n  elsif tg_op = 'UPDATE' then\n    if to_jsonb(new) is distinct from to_jsonb(old) then\n      insert into public.audit_log (actor, action, table_name, record_id, old_data, new_data)\n      values (who, 'UPDATE', tg_table_name, (to_jsonb(new) ->> 'id')::bigint, to_jsonb(old), to_jsonb(new));\n    end if;\n    return new;\n  else\n    insert into public.audit_log (actor, action, table_name, record_id, old_data)\n    values (who, 'DELETE', tg_table_name, (to_jsonb(old) ->> 'id')::bigint, to_jsonb(old));\n    return old;\n  end if;\nend;\n$$;\n\ndrop trigger if exists audit_cashflow   on public.cashflow;\ndrop trigger if exists audit_expenses   on public.expenses;\ndrop trigger if exists audit_user_roles on public.user_roles;\n\ncreate trigger audit_cashflow\n  after insert or update or delete on public.cashflow\n  for each row execute function public.audit_row();\n\ncreate trigger audit_expenses\n  after insert or update or delete on public.expenses\n  for each row execute function public.audit_row();\n\ncreate trigger audit_user_roles\n  after insert or update or delete on public.user_roles\n  for each row execute function public.audit_row();\n\n-- Also log the income table, if the income portal has been set up.\ndo $$\nbegin\n  if to_regclass('public.income') is not null then\n    drop trigger if exists audit_income on public.income;\n    create trigger audit_income\n      after insert or update or delete on public.income\n      for each row execute function public.audit_row();\n  end if;\nend;\n$$;\n";
     let auditRows = [], auditState = { loading: false, error: '', loaded: false, more: false, setup: false };
     let auditFilter = { q: '', table: 'all', action: 'all', user: 'all', from: '', to: '' };
     const AUDIT_PAGE = 500;
-    const AUDIT_TABLES = { cashflow: 'Cash flow', expenses: 'Expenses', user_roles: 'User access' };
+    const AUDIT_TABLES = { cashflow: 'Cash flow', expenses: 'Expenses', income: 'Income', user_roles: 'User access' };
     const AUDIT_ACTION = { INSERT: ['Created', 'var(--accent)'], UPDATE: ['Updated', 'var(--blue)'], DELETE: ['Deleted', 'var(--red)'] };
-    const AUDIT_FIELDS = { date: 'Date', amount: 'Amount (ZMW)', paid_to: 'Paid to', purpose: 'Purpose', category: 'Category', linked_cf_id: 'Funding receipt', linked_cf_ids: 'Funding receipts', sn: 'SN', type: 'Type', partner: 'Partner', amount_aed: 'Amount (AED)', transfer_date: 'Transfer date', exchange_date: 'Exchange date', exch_rate: 'Exchange rate', zmw_equiv: 'ZMW equivalent', notes: 'Notes', email: 'Email', role: 'Role' };
+    const AUDIT_FIELDS = { date: 'Date', amount: 'Amount (ZMW)', paid_to: 'Paid to', purpose: 'Purpose', category: 'Category', linked_cf_id: 'Funding receipt', linked_cf_ids: 'Funding receipts', sn: 'SN', type: 'Type', partner: 'Partner', amount_aed: 'Amount (AED)', transfer_date: 'Transfer date', exchange_date: 'Exchange date', exch_rate: 'Exchange rate', zmw_equiv: 'ZMW equivalent', notes: 'Notes', email: 'Email', role: 'Role', sale_date: 'Sale date', income_type: 'Income type', item: 'Item', buyer: 'Buyer', quantity: 'Quantity', unit: 'Unit', unit_price: 'Unit price', received: 'Received', reference: 'Reference', season: 'Season' };
 
     async function auditLoad(more) {
       if (!isAdmin() || auditState.loading) return;
@@ -1131,7 +1411,7 @@
       if (v === null || v === undefined || v === '') return '—';
       if (field === 'linked_cf_id') { const c = db.cashflow.find(x => x.id === v); return c ? '#' + (c.sn || c.id) : 'receipt ' + v }
       if (field === 'linked_cf_ids') { const a = Array.isArray(v) ? v : []; return a.length ? a.map(id => { const c = db.cashflow.find(x => x.id === id); return c ? '#' + (c.sn || c.id) : id }).join(', ') : '—' }
-      if (field === 'amount' || field === 'zmw_equiv') return 'K ' + fmt(Number(v));
+      if (field === 'amount' || field === 'zmw_equiv' || field === 'received' || field === 'unit_price') return 'K ' + fmt(Number(v));
       if (field === 'amount_aed') return 'AED ' + fmt(Number(v));
       const t = String(v); return t.length > 90 ? t.slice(0, 90) + '…' : t;
     }
@@ -1144,6 +1424,7 @@
       if (r.table_name === 'expenses') return { kind: 'Expense', ref: 'ID ' + r.record_id, text: d.purpose || '' };
       if (r.table_name === 'cashflow') return d.type === 'in' ? { kind: 'Funding received', ref: '#' + (d.sn || r.record_id), text: d.partner || '' } : { kind: 'Cash out', ref: '#' + (d.sn || r.record_id), text: d.notes || '' };
       if (r.table_name === 'user_roles') return { kind: 'User access', ref: '', text: d.email || '' };
+      if (r.table_name === 'income') return { kind: 'Income', ref: 'ID ' + r.record_id, text: [d.item, d.buyer].filter(Boolean).join(' · ') };
       return { kind: r.table_name, ref: 'ID ' + r.record_id, text: '' };
     }
     function auditSummary(r) {
@@ -1151,6 +1432,7 @@
       if (r.table_name === 'expenses') return [`K ${fmtI(d.amount)}`, d.paid_to, d.category, d.date].filter(Boolean).join(' · ');
       if (r.table_name === 'cashflow') return d.type === 'in' ? [`AED ${fmt(d.amount_aed)}`, d.partner, d.transfer_date].filter(Boolean).join(' · ') : [`AED ${fmt(d.amount_aed)}`, `K ${fmtI(d.zmw_equiv)}`, d.exchange_date].filter(Boolean).join(' · ');
       if (r.table_name === 'user_roles') return d.role || '';
+      if (r.table_name === 'income') return [`K ${fmtI(d.amount)}`, d.buyer, d.sale_date].filter(Boolean).join(' · ');
       return '';
     }
     function auditText(r) {
