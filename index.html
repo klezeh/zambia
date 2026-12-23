@@ -289,6 +289,12 @@
     .receipt-import-btn{padding:8px 12px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;font-size:10px;font-weight:700;white-space:nowrap}
     .receipt-import-btn:hover{border-color:var(--accent);color:var(--accent)}
 
+    /* ═══ ACCOUNT MENU ═══ */
+    .menu-item{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;background:none;border:none;border-radius:7px;color:var(--text);font-size:12px;font-weight:600;text-align:left;cursor:pointer}
+    .menu-item:hover{background:var(--surface2);opacity:1}
+    .menu-item svg{flex-shrink:0;color:var(--muted)}
+    .menu-item.danger,.menu-item.danger svg{color:var(--red)}
+
     /* ═══ SEARCH + ROW FLASH ═══ */
     .flash{animation:flashRow 2.2s ease-out}
     @keyframes flashRow{0%{background:color-mix(in srgb,var(--accent) 32%,transparent)}100%{background:transparent}}
@@ -531,7 +537,7 @@
     function fmt(n) { return (n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
     function fmtI(n) { return (n || 0).toLocaleString('en-US', { maximumFractionDigits: 0 }) }
     function render() { if (typeof gsClose === 'function') gsClose(); _allocCache = null; db = getDB(); document.getElementById('app').innerHTML = nav() + content(); document.getElementById('modal-root').innerHTML = '' }
-    function go(t) { tab = t; render() }
+    function go(t) { tab = t; if (t === 'audit') auditLoad(); render() }
     const inputS = 'width:100%;padding:9px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-size:12px;';
     function fld(l, inp) { return `<div><div style="font-size:10px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:0.3px;margin-bottom:5px;">${l}</div>${inp}</div>` }
     function actBtns(editFn,delFn){if(!isAdmin())return'';return`<button class="action-btn" onclick="${editFn}" title="Edit">✏️</button><button class="action-btn" onclick="${delFn}" title="Delete">🗑️</button>`}
@@ -592,7 +598,7 @@
         <option value="dark" ${themePreference==='dark'?'selected':''}>☾ Dark</option>
         <option value="light" ${themePreference==='light'?'selected':''}>☀ Light</option>
       </select>
-      <button onclick="doLogout()" style="margin-left:0;background:none;border:1px solid var(--border);border-radius:6px;padding:4px 10px;font-size:10px;font-weight:600;color:var(--muted);cursor:pointer;" title="Sign Out">🚪</button>
+      ${accountMenu()}
     </div>
     <div class="nav-tabs" style="display:flex;gap:3px;">${ts.map(t=>`<button onclick="go('${t.id}')" style="background:${tab===t.id?'var(--accent)':'transparent'};color:${tab===t.id?'#fff':'var(--muted)'};border:none;padding:7px 14px;border-radius:8px;font-size:11px;font-weight:600;display:flex;align-items:center;gap:5px;flex-direction:row;"><span>${t.i}</span><span class="nav-label">${t.l}</span></button>`).join('')}</div>
   </nav>
@@ -608,6 +614,7 @@
         case 'cashflow': return cashflowView();
         case 'expenses': return expensesView();
         case 'categories': return categoriesView();
+        case 'audit': return isAdmin() ? auditView() : (tab = 'dashboard', dashboard());
         case 'add': return isAdmin()?addView():(tab='dashboard',dashboard());
         case 'reports': return reportsView();
       }
@@ -964,6 +971,7 @@
 
       const pages = [['dashboard', 'Dashboard', 'overview summary runway attention balance'], ['cashflow', 'Cash Flow', 'funding investors partners expenditures receipts transfers'], ['expenses', 'Expenses', 'payments disbursements spending'], ['categories', 'Categories', 'category spend breakdown'], ['reports', 'Reports', 'export excel pdf filter download']];
       if (isAdmin()) pages.push(['add', 'Add record', 'new entry create receipt import']);
+      if (isAdmin()) pages.push(['audit', 'Audit trail', 'history log changes who edited deleted created audit']);
       add('pages', 'Pages', pages.filter(p => hit((p[1] + ' ' + p[2]).toLowerCase())).map(p => ({ t: p[1], s: 'Open page', r: '', go: () => go(p[0]) })));
 
       const sn = id => { const c = db.cashflow.find(x => x.id === id); return c ? '#' + c.sn : '' };
@@ -1050,6 +1058,198 @@
       document.addEventListener('mousedown', e => { const p = document.getElementById('gs-panel'), i = document.getElementById('gs-input'); if (p && p.style.display !== 'none' && !p.contains(e.target) && e.target !== i) gsClose() });
       window.addEventListener('resize', () => { const p = document.getElementById('gs-panel'); if (p && p.style.display !== 'none') gsPosition() });
     })();
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // ACCOUNT MENU + AUDIT TRAIL
+    // ═══════════════════════════════════════════════════════════════════════
+    const ICON_LOGOUT = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>';
+    const ICON_HISTORY = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>';
+    function accountMenu() {
+      const email = (currentUser && currentUser.email) || '';
+      const ini = (email[0] || '?').toUpperCase();
+      return `<div style="position:relative;">
+      <button id="acct-btn" onclick="toggleAcct()" aria-haspopup="true" aria-expanded="false" aria-label="Account menu" title="${escH(email)}" style="display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 7px 0 4px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);">
+        <span style="width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;">${escH(ini)}</span>
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="color:var(--muted);"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div id="acct-menu" role="menu" style="display:none;position:fixed;z-index:300;min-width:240px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 14px 40px rgba(0,0,0,0.3);padding:6px;">
+        <div style="padding:8px 10px 10px;border-bottom:1px solid var(--border);margin-bottom:6px;"><div style="font-size:12px;font-weight:700;overflow-wrap:anywhere;">${escH(email || 'Signed in')}</div><div style="font-size:11px;color:var(--muted);margin-top:1px;">${isAdmin() ? 'Administrator' : 'Viewer (read only)'}</div></div>
+        ${isAdmin() ? `<button class="menu-item" role="menuitem" onclick="closeAcct();go('audit')">${ICON_HISTORY}<span>Audit trail</span></button>` : ''}
+        <button class="menu-item danger" role="menuitem" onclick="closeAcct();doLogout()">${ICON_LOGOUT}<span>Sign out</span></button>
+      </div></div>`;
+    }
+    function toggleAcct() {
+      const m = document.getElementById('acct-menu'), b = document.getElementById('acct-btn'); if (!m || !b) return;
+      if (m.style.display === 'block') { closeAcct(); return }
+      const r = b.getBoundingClientRect(); m.style.display = 'block';
+      const w = m.offsetWidth || 240;
+      m.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+      m.style.top = (r.bottom + 6) + 'px';
+      b.setAttribute('aria-expanded', 'true');
+    }
+    function closeAcct() {
+      const m = document.getElementById('acct-menu'); if (m) m.style.display = 'none';
+      const b = document.getElementById('acct-btn'); if (b) b.setAttribute('aria-expanded', 'false');
+    }
+    (function acctInit() {
+      if (window._acctInit) return; window._acctInit = true;
+      document.addEventListener('mousedown', e => { const m = document.getElementById('acct-menu'); if (m && m.style.display === 'block' && !m.contains(e.target) && !(e.target.closest && e.target.closest('#acct-btn'))) closeAcct() });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') closeAcct() });
+      window.addEventListener('resize', closeAcct);
+    })();
+
+    // Database setup for the audit log (also saved as audit_trail.sql next to the app source)
+    const AUDIT_SQL = "-- Audit trail for the Crops Farming Cashflow dashboard\n-- Run once in Supabase: SQL Editor > New query > paste > Run.\n-- Safe to run again (it only replaces the functions, triggers and policy).\n--\n-- What it does\n--   * Records every INSERT, UPDATE and DELETE on cashflow, expenses and user_roles.\n--   * Stores who did it (their login email), when, and the full row before and after.\n--   * Only dashboard admins can read the log. Nobody can edit or delete log rows from the app.\n--   * Changes made with the service key or the SQL editor are logged as \"system\".\n\ncreate table if not exists public.audit_log (\n  id          bigint generated always as identity primary key,\n  at          timestamptz not null default now(),\n  actor       text,\n  action      text not null check (action in ('INSERT', 'UPDATE', 'DELETE')),\n  table_name  text not null,\n  record_id   bigint,\n  old_data    jsonb,\n  new_data    jsonb\n);\n\ncreate index if not exists audit_log_at_idx    on public.audit_log (at desc, id desc);\ncreate index if not exists audit_log_table_idx on public.audit_log (table_name, record_id);\n\nalter table public.audit_log enable row level security;\n\n-- Is the signed-in user a dashboard admin? (security definer so it can read user_roles)\ncreate or replace function public.audit_is_admin()\nreturns boolean\nlanguage sql\nstable\nsecurity definer\nset search_path = public\nas $$\n  select exists (\n    select 1\n    from public.user_roles\n    where email = (auth.jwt() ->> 'email')\n      and role = 'admin'\n  );\n$$;\n\n-- Read access: admins only. No insert/update/delete rights for app users.\nrevoke all on public.audit_log from anon, authenticated;\ngrant select on public.audit_log to authenticated;\n\ndrop policy if exists audit_admin_read on public.audit_log;\ncreate policy audit_admin_read\n  on public.audit_log\n  for select\n  to authenticated\n  using (public.audit_is_admin());\n\n-- Trigger function: writes one log row per change.\ncreate or replace function public.audit_row()\nreturns trigger\nlanguage plpgsql\nsecurity definer\nset search_path = public\nas $$\ndeclare\n  who text := coalesce(nullif(auth.jwt() ->> 'email', ''), 'system (service key or SQL)');\nbegin\n  if tg_op = 'INSERT' then\n    insert into public.audit_log (actor, action, table_name, record_id, new_data)\n    values (who, 'INSERT', tg_table_name, (to_jsonb(new) ->> 'id')::bigint, to_jsonb(new));\n    return new;\n  elsif tg_op = 'UPDATE' then\n    if to_jsonb(new) is distinct from to_jsonb(old) then\n      insert into public.audit_log (actor, action, table_name, record_id, old_data, new_data)\n      values (who, 'UPDATE', tg_table_name, (to_jsonb(new) ->> 'id')::bigint, to_jsonb(old), to_jsonb(new));\n    end if;\n    return new;\n  else\n    insert into public.audit_log (actor, action, table_name, record_id, old_data)\n    values (who, 'DELETE', tg_table_name, (to_jsonb(old) ->> 'id')::bigint, to_jsonb(old));\n    return old;\n  end if;\nend;\n$$;\n\ndrop trigger if exists audit_cashflow   on public.cashflow;\ndrop trigger if exists audit_expenses   on public.expenses;\ndrop trigger if exists audit_user_roles on public.user_roles;\n\ncreate trigger audit_cashflow\n  after insert or update or delete on public.cashflow\n  for each row execute function public.audit_row();\n\ncreate trigger audit_expenses\n  after insert or update or delete on public.expenses\n  for each row execute function public.audit_row();\n\ncreate trigger audit_user_roles\n  after insert or update or delete on public.user_roles\n  for each row execute function public.audit_row();\n";
+    let auditRows = [], auditState = { loading: false, error: '', loaded: false, more: false, setup: false };
+    let auditFilter = { q: '', table: 'all', action: 'all', user: 'all', from: '', to: '' };
+    const AUDIT_PAGE = 500;
+    const AUDIT_TABLES = { cashflow: 'Cash flow', expenses: 'Expenses', user_roles: 'User access' };
+    const AUDIT_ACTION = { INSERT: ['Created', 'var(--accent)'], UPDATE: ['Updated', 'var(--blue)'], DELETE: ['Deleted', 'var(--red)'] };
+    const AUDIT_FIELDS = { date: 'Date', amount: 'Amount (ZMW)', paid_to: 'Paid to', purpose: 'Purpose', category: 'Category', linked_cf_id: 'Funding receipt', linked_cf_ids: 'Funding receipts', sn: 'SN', type: 'Type', partner: 'Partner', amount_aed: 'Amount (AED)', transfer_date: 'Transfer date', exchange_date: 'Exchange date', exch_rate: 'Exchange rate', zmw_equiv: 'ZMW equivalent', notes: 'Notes', email: 'Email', role: 'Role' };
+
+    async function auditLoad(more) {
+      if (!isAdmin() || auditState.loading) return;
+      auditState.loading = true; auditState.error = '';
+      if (!more) { auditRows = []; auditState.more = false }
+      try {
+        const from = auditRows.length;
+        const { data, error } = await supa.from('audit_log').select('*').order('at', { ascending: false }).order('id', { ascending: false }).range(from, from + AUDIT_PAGE - 1);
+        if (error) {
+          const missing = error.code === 'PGRST205' || error.code === '42P01' || /audit_log/i.test(error.message || '');
+          auditState.setup = missing; auditState.error = missing ? '' : (error.message || 'Could not load the audit trail');
+        } else {
+          auditState.setup = false; auditState.loaded = true;
+          auditRows = auditRows.concat(data || []); auditState.more = (data || []).length === AUDIT_PAGE;
+        }
+      } catch (e) { auditState.error = (e && e.message) || String(e) }
+      auditState.loading = false;
+      if (tab === 'audit') render();
+    }
+    function auditDay(at) { const d = new Date(at); if (isNaN(d)) return ''; const p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) }
+    function auditVal(field, v) {
+      if (v === null || v === undefined || v === '') return '—';
+      if (field === 'linked_cf_id') { const c = db.cashflow.find(x => x.id === v); return c ? '#' + (c.sn || c.id) : 'receipt ' + v }
+      if (field === 'linked_cf_ids') { const a = Array.isArray(v) ? v : []; return a.length ? a.map(id => { const c = db.cashflow.find(x => x.id === id); return c ? '#' + (c.sn || c.id) : id }).join(', ') : '—' }
+      if (field === 'amount' || field === 'zmw_equiv') return 'K ' + fmt(Number(v));
+      if (field === 'amount_aed') return 'AED ' + fmt(Number(v));
+      const t = String(v); return t.length > 90 ? t.slice(0, 90) + '…' : t;
+    }
+    function auditChanges(r) {
+      const o = r.old_data || {}, n = r.new_data || {};
+      return [...new Set([...Object.keys(o), ...Object.keys(n)])].filter(k => k !== 'id' && JSON.stringify(o[k]) !== JSON.stringify(n[k]));
+    }
+    function auditRecord(r) {
+      const d = r.new_data || r.old_data || {};
+      if (r.table_name === 'expenses') return { kind: 'Expense', ref: 'ID ' + r.record_id, text: d.purpose || '' };
+      if (r.table_name === 'cashflow') return d.type === 'in' ? { kind: 'Funding received', ref: '#' + (d.sn || r.record_id), text: d.partner || '' } : { kind: 'Cash out', ref: '#' + (d.sn || r.record_id), text: d.notes || '' };
+      if (r.table_name === 'user_roles') return { kind: 'User access', ref: '', text: d.email || '' };
+      return { kind: r.table_name, ref: 'ID ' + r.record_id, text: '' };
+    }
+    function auditSummary(r) {
+      const d = r.new_data || r.old_data || {};
+      if (r.table_name === 'expenses') return [`K ${fmtI(d.amount)}`, d.paid_to, d.category, d.date].filter(Boolean).join(' · ');
+      if (r.table_name === 'cashflow') return d.type === 'in' ? [`AED ${fmt(d.amount_aed)}`, d.partner, d.transfer_date].filter(Boolean).join(' · ') : [`AED ${fmt(d.amount_aed)}`, `K ${fmtI(d.zmw_equiv)}`, d.exchange_date].filter(Boolean).join(' · ');
+      if (r.table_name === 'user_roles') return d.role || '';
+      return '';
+    }
+    function auditText(r) {
+      const rec = auditRecord(r), o = r.old_data || {}, n = r.new_data || {};
+      const ch = r.action === 'UPDATE' ? auditChanges(r).map(k => (AUDIT_FIELDS[k] || k) + ' ' + auditVal(k, o[k]) + ' ' + auditVal(k, n[k])).join(' ') : auditSummary(r);
+      return [r.actor, (AUDIT_ACTION[r.action] || [''])[0], rec.kind, rec.ref, rec.text, ch].join(' ').toLowerCase();
+    }
+    function auditFiltered() {
+      const f = auditFilter, q = f.q.trim().toLowerCase();
+      return auditRows.filter(r => {
+        if (f.table !== 'all' && r.table_name !== f.table) return false;
+        if (f.action !== 'all' && r.action !== f.action) return false;
+        if (f.user !== 'all' && (r.actor || '') !== f.user) return false;
+        const day = auditDay(r.at);
+        if (f.from && day < f.from) return false;
+        if (f.to && day > f.to) return false;
+        return !q || auditText(r).includes(q);
+      });
+    }
+    function auditDetails(r) {
+      if (r.action === 'UPDATE') {
+        const ks = auditChanges(r), o = r.old_data || {}, n = r.new_data || {};
+        if (!ks.length) return '<span style="color:var(--muted);">No visible change</span>';
+        return ks.map(k => `<div style="margin-bottom:2px;"><span style="color:var(--muted);">${escH(AUDIT_FIELDS[k] || k)}:</span> ${escH(auditVal(k, o[k]))} <span style="color:var(--muted);">→</span> <b>${escH(auditVal(k, n[k]))}</b></div>`).join('');
+      }
+      return escH(auditSummary(r)) || '—';
+    }
+    function auditListHtml() {
+      const box = 'background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:28px;text-align:center;font-size:12px;color:var(--muted);';
+      if (auditState.loading && !auditRows.length) return `<div style="${box}">Loading the audit trail…</div>`;
+      if (auditState.error) return `<div style="${box}color:var(--red);">${escH(auditState.error)}</div>`;
+      if (!auditRows.length) return `<div style="${box}"><div style="font-size:14px;font-weight:700;color:var(--text);margin-bottom:4px;">No changes recorded yet</div>Every addition, edit and deletion made from now on will appear here.</div>`;
+      const rows = auditFiltered();
+      if (!rows.length) return `<div style="${box}">No entries match these filters.</div>`;
+      const thS = 'padding:10px 14px;text-align:left;color:var(--muted);font-weight:700;font-size:10px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
+      const td = 'padding:10px 14px;vertical-align:top;';
+      return `<div class="tbl-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;"><div class="tbl-scroll"><table style="width:100%;min-width:860px;font-size:12px;">
+        <thead><tr style="background:var(--surface2);"><th style="${thS}">When</th><th style="${thS}">User</th><th style="${thS}">Action</th><th style="${thS}">Record</th><th style="${thS}">Details</th></tr></thead>
+        <tbody>${rows.map((r, i) => {
+          const d = new Date(r.at), when = isNaN(d) ? '' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ' <span style="color:var(--muted);">' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '</span>';
+          const act = AUDIT_ACTION[r.action] || [r.action, 'var(--muted)'], rec = auditRecord(r);
+          return `<tr style="border-bottom:1px solid var(--border);${i % 2 ? 'background:var(--surface2);' : ''}">
+            <td style="${td}white-space:nowrap;">${when}</td>
+            <td style="${td}font-weight:600;overflow-wrap:anywhere;">${escH(r.actor || '—')}</td>
+            <td style="${td}"><span style="display:inline-block;padding:2px 9px;border-radius:12px;font-size:11px;font-weight:700;color:${act[1]};background:color-mix(in srgb,${act[1]} 14%,transparent);">${act[0]}</span></td>
+            <td style="${td}"><div style="font-weight:600;">${escH(rec.kind)} <span style="color:var(--muted);font-weight:500;">${escH(rec.ref)}</span></div><div style="color:var(--muted);white-space:normal;word-break:break-word;font-size:11px;">${escH(String(rec.text).slice(0, 120))}</div></td>
+            <td style="${td}white-space:normal;word-break:break-word;">${auditDetails(r)}</td></tr>`;
+        }).join('')}</tbody></table></div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;font-size:11px;color:var(--muted);"><span>Showing ${rows.length} of ${auditRows.length} loaded entries</span>${auditState.more ? `<button onclick="auditLoad(true)" ${auditState.loading ? 'disabled' : ''} style="background:var(--surface2);color:var(--text);border:1px solid var(--border);padding:7px 14px;border-radius:6px;font-size:11px;font-weight:600;">${auditState.loading ? 'Loading…' : 'Load older entries'}</button>` : ''}</div>`;
+    }
+    function auditRefresh() { const el = document.getElementById('audit-list'); if (el) el.innerHTML = auditListHtml() }
+    function auditSet(k, v) { auditFilter[k] = v; auditRefresh() }
+    function auditClear() { auditFilter = { q: '', table: 'all', action: 'all', user: 'all', from: '', to: '' }; render() }
+    function auditCopySql() {
+      const done = () => toast('✓ SQL copied');
+      const fallback = () => { const t = document.createElement('textarea'); t.value = AUDIT_SQL; t.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done() } catch (e) { toast('Copy failed: open "Show the SQL" and copy it by hand') } t.remove() };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(AUDIT_SQL).then(done, fallback); else fallback();
+    }
+    function auditSetupView() {
+      return `<div style="padding:24px;max-width:860px;margin:0 auto;">
+    <div style="font-size:20px;font-weight:700;margin-bottom:14px;">Audit trail</div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:22px;">
+      <div style="font-size:14px;font-weight:700;margin-bottom:6px;">One-time database setup needed</div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.7;margin-bottom:12px;">The audit log does not exist in your Supabase project yet. Once it is created, every addition, edit and deletion is recorded automatically with who made it and when, including changes made outside this app. Only admins can read it, and nobody can edit or delete log entries.</div>
+      <ol style="font-size:12px;line-height:2;padding-left:20px;margin-bottom:14px;">
+        <li>Click <b>Copy setup SQL</b>.</li>
+        <li>In Supabase open <b>SQL Editor</b>, then <b>New query</b>, and paste.</li>
+        <li>Click <b>Run</b>, come back here and click <b>Check again</b>.</li>
+      </ol>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button onclick="auditCopySql()" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:12px;font-weight:700;">Copy setup SQL</button>
+        <button onclick="auditLoad()" style="background:var(--surface2);color:var(--text);border:1px solid var(--border);padding:9px 18px;border-radius:8px;font-size:12px;font-weight:600;">Check again</button>
+      </div>
+      <details style="margin-top:16px;"><summary style="cursor:pointer;font-size:12px;color:var(--muted);">Show the SQL</summary><pre style="margin-top:10px;padding:12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:11px;line-height:1.5;overflow:auto;max-height:340px;white-space:pre;">${escH(AUDIT_SQL)}</pre></details>
+    </div></div>`;
+    }
+    function auditView() {
+      if (auditState.setup) return auditSetupView();
+      const f = auditFilter;
+      const users = [...new Set(auditRows.map(r => r.actor || '').filter(Boolean))].sort();
+      const sel = (key, opts) => `<select onchange="auditSet('${key}',this.value)" style="${inputS}">${opts.map(([v, l]) => `<option value="${escH(v)}" ${f[key] === v ? 'selected' : ''}>${escH(l)}</option>`).join('')}</select>`;
+      return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px;flex-wrap:wrap;">
+      <div><div style="font-size:20px;font-weight:700;">Audit trail</div><div style="font-size:12px;color:var(--muted);margin-top:2px;">Every addition, edit and deletion, with who made it and when. Visible to admins only.</div></div>
+      <button onclick="auditLoad()" style="background:var(--surface2);color:var(--text);border:1px solid var(--border);padding:8px 16px;border-radius:8px;font-size:12px;font-weight:600;">${auditState.loading ? 'Loading…' : 'Refresh'}</button>
+    </div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:16px;margin-bottom:14px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;">
+        ${fld('Search', `<input type="text" value="${escH(f.q)}" oninput="auditSet('q',this.value)" placeholder="Name, purpose, amount…" style="${inputS}"/>`)}
+        ${fld('Record', sel('table', [['all', 'All records'], ...Object.entries(AUDIT_TABLES)]))}
+        ${fld('Action', sel('action', [['all', 'All actions'], ['INSERT', 'Created'], ['UPDATE', 'Updated'], ['DELETE', 'Deleted']]))}
+        ${fld('User', sel('user', [['all', 'All users'], ...users.map(u => [u, u])]))}
+        ${fld('From', `<input type="date" value="${escH(f.from)}" onchange="auditSet('from',this.value)" style="${inputS}"/>`)}
+        ${fld('To', `<input type="date" value="${escH(f.to)}" onchange="auditSet('to',this.value)" style="${inputS}"/>`)}
+      </div>
+      <div style="margin-top:12px;"><button onclick="auditClear()" style="background:var(--surface2);color:var(--muted);border:1px solid var(--border);padding:6px 14px;border-radius:6px;font-size:11px;font-weight:600;">Clear filters</button></div>
+    </div>
+    <div id="audit-list">${auditListHtml()}</div>
+  </div>`;
+    }
 
     // EXPENSES TABLE — shows linked cashflow-out
     // ═══════════════════════════════════════════════════════════════════════
