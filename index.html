@@ -438,7 +438,7 @@
     // A custom category is promoted automatically once it has been used on 2+ expense records.
     const BASE_CATEGORIES = Object.freeze([
       'Land Lease','Land Clearing','Legal/Lawyer','Labor','Equipment/Machinery','Seeds',
-      'Fertilizers/Manure','Tools','Shelter','Survey/Measurement','Transportation','Talk Time'
+      'Fertilizers/Manure','Tools','Shelter','Survey/Measurement','Transportation','Talk Time','Transaction Fee'
     ]);
     function categoryKey(v){return String(v||'').trim().replace(/\s+/g,' ').toLocaleLowerCase()}
     function categoryHtmlEsc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -810,12 +810,13 @@
         const used = getLinkedTotal(db, r.id);
         const over = used > (r.zmwEquiv || 0) && (r.zmwEquiv || 0) > 0;
         const linked = expensesForCF(r.id);
+        const feeK = db.expenses.filter(e => e.linkedCfId === r.id && categoryKey(e.category) === 'transaction fee').reduce((s, e) => s + (e.amount || 0), 0);
         return `<tr onclick="toggleDtl('cfd-${r.id}',this)" title="Click to see linked expenses" style="border-bottom:1px solid var(--border);cursor:pointer;${i % 2 ? 'background:var(--surface2);' : ''}">
             <td style="padding:9px 12px;color:var(--muted);white-space:nowrap;"><span class="chev" style="display:inline-block;width:12px;color:var(--accent);">▸</span>${r.sn || r.id}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;">${fmt(r.amountAED)}</td>
             <td style="padding:9px 12px;text-align:center;color:var(--muted);font-size:11px;white-space:nowrap;">${r.exchangeDate || '—'}</td>
             <td style="padding:9px 12px;text-align:center;color:var(--purple);font-weight:600;">${r.exchRate || '—'}</td>
-            <td style="padding:9px 12px;text-align:right;font-weight:700;color:var(--orange);">${r.zmwEquiv ? fmtI(r.zmwEquiv) : '—'}</td>
+            <td style="padding:9px 12px;text-align:right;font-weight:700;color:var(--orange);">${r.zmwEquiv ? fmtI(r.zmwEquiv) : '—'}${feeK > 0 ? `<div style="font-weight:400;font-size:10px;color:var(--muted);white-space:nowrap;">incl. K ${fmtI(feeK)} fee</div>` : ''}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;color:${over ? 'var(--red)' : 'var(--accent)'};">${fmtI(used)}${over ? ' ⚠' : ''}</td>
             <td style="padding:9px 12px;color:var(--muted);font-size:10px;min-width:220px;white-space:normal;word-break:break-word;">${escH(r.notes || '—')}</td>
             <td onclick="event.stopPropagation()" style="padding:9px 12px;text-align:center;white-space:nowrap;cursor:default;">
@@ -1407,12 +1408,14 @@
           <div id="receipt-import-status"></div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
-          ${fld('Amount (AED)', `<input id="cf-amount-out" type="number" step="0.01" placeholder="0.00" style="${inputS}"/>`)}
+          ${fld('Amount charged (AED, incl. fee)', `<input id="cf-amount-out" type="number" step="0.01" placeholder="0.00" oninput="cfPreview()" style="${inputS}"/>`)}
+          ${fld('Transaction fee (AED)', `<input id="cf-fee" type="number" step="0.01" min="0" placeholder="Fee + VAT, e.g. 5.25" oninput="cfPreview()" style="${inputS}"/>`)}
           ${fld('Exchange Date', `<input id="cf-edate" type="date" style="${inputS}"/>`)}
-          ${fld('Exchange Rate (ZMW/AED)', `<input id="cf-rate" type="number" step="0.01" placeholder="4.72" style="${inputS}"/>`)}
-          ${fld('ZMW Equivalent', `<input id="cf-zmw" type="number" step="0.01" placeholder="Auto-calc if rate entered" style="${inputS}"/>`)}
+          ${fld('Exchange Rate (ZMW/AED)', `<input id="cf-rate" type="number" step="0.0001" placeholder="4.72" oninput="cfPreview()" style="${inputS}"/>`)}
+          ${fld('ZMW received', `<input id="cf-zmw" type="number" step="0.01" placeholder="Auto: (amount − fee) × rate" oninput="cfPreview()" style="${inputS}"/>`)}
           ${fld('Paid To', `<input id="cf-paidto" placeholder="e.g. Arthur, Steve, Tapison" style="${inputS}"/>`)}
         </div>
+        <div id="cf-fee-preview" style="display:none;"></div>
         <div style="margin-top:14px;">${fld('Notes / Purpose', `<input id="cf-notes-out" placeholder="What was this payment for?" style="${inputS}"/>`)}</div>
         <div id="exp-toggle-wrap" style="margin-top:16px;padding:14px;background:var(--surface2);border-radius:10px;display:flex;align-items:center;gap:12px;">
           <label class="toggle-switch"><input type="checkbox" id="cf-also-exp" checked onchange="document.getElementById('cf-cat-wrap').style.display=this.checked?'block':'none'"><span class="toggle-slider"></span></label>
@@ -1472,6 +1475,29 @@
       const isIn = document.getElementById('cf-type').value === 'in';
       document.getElementById('cf-in-fields').style.display = isIn ? 'block' : 'none';
       document.getElementById('cf-out-fields').style.display = isIn ? 'none' : 'block';
+    }
+
+    // Transaction fee is part of the cash-out: the AED amount charged includes it, the budget includes it,
+    // and it is booked automatically as a "Transaction Fee" expense linked to the same cash-out.
+    function cfCalc() {
+      const num = id => { const el = document.getElementById(id); const v = el ? parseFloat(el.value) : NaN; return Number.isFinite(v) ? v : 0 };
+      const r2 = n => Math.round(n * 100) / 100;
+      const amount = Math.max(0, num('cf-amount-out')); let fee = Math.max(0, num('cf-fee')); if (fee > amount) fee = amount;
+      const rate = num('cf-rate'), zmwManual = Math.max(0, num('cf-zmw'));
+      const sent = r2(amount - fee);
+      const zmw = zmwManual || (rate > 0 ? r2(sent * rate) : 0);
+      const useRate = rate > 0 ? rate : (zmwManual > 0 && sent > 0 ? zmwManual / sent : 0);
+      const feeZmw = fee > 0 && useRate > 0 ? r2(fee * useRate) : 0;
+      return { amount, fee, sent, zmw, feeZmw, budget: r2(zmw + feeZmw), feeNeedsRate: fee > 0 && !(useRate > 0) };
+    }
+    function cfPreview() {
+      const el = document.getElementById('cf-fee-preview'); if (!el) return;
+      const c = cfCalc();
+      if (!(c.fee > 0)) { el.style.display = 'none'; el.innerHTML = ''; return }
+      el.style.display = 'block';
+      el.innerHTML = c.feeNeedsRate
+        ? `<div class="warn-box">Enter the exchange rate (or the ZMW received) so the fee can be booked in ZMW.</div>`
+        : `<div style="margin-top:12px;padding:10px 12px;background:var(--surface2);border-radius:8px;font-size:11px;color:var(--muted);line-height:1.7;">Recipient receives <b style="color:var(--text);">K ${fmt(c.zmw)}</b> (AED ${fmt(c.sent)}) · Transaction fee <b style="color:var(--text);">K ${fmt(c.feeZmw)}</b> (AED ${fmt(c.fee)}) · Cash-out budget <b style="color:var(--text);">K ${fmt(c.budget)}</b>. The fee is added to Expenses automatically under “Transaction Fee”.</div>`;
     }
 
     // Check if expense amount exceeds linked cashflow-out budget
@@ -1649,7 +1675,7 @@
         </div>
         ${basis}
         ${dup?`<div class="warn-box">⚠️ Possible duplicate: this reference already appears in Cash Flow #${receiptEsc(dup.sn||dup.id)}.</div>`:''}
-        <div style="margin-top:9px;font-size:9px;color:var(--muted);">The receipt does not state the farm expense purpose/category. Add or edit those before saving, especially when “Also add to Expenses” is enabled.</div>
+        <div style="margin-top:9px;font-size:9px;color:var(--muted);">The receipt does not state the farm expense purpose/category. Add or edit those before saving, especially when “Also add to Expenses” is enabled. The fee and VAT are filled into “Transaction fee (AED)” and booked as a separate Transaction Fee expense.</div>
         <button type="button" onclick="applyReceiptToCashflow()" ${dup?'disabled':''} style="margin-top:10px;width:100%;padding:9px;background:${dup?'var(--border)':'var(--accent)'};color:#fff;border:none;border-radius:7px;font-size:10px;font-weight:800;${dup?'cursor:not-allowed;opacity:.7;':''}">${dup?'Duplicate reference detected':'Apply to Cashflow-OUT'}</button>
       </div>`);
     }
@@ -1660,10 +1686,16 @@
       if(p.date)document.getElementById('cf-edate').value=p.date;
       if(p.rate!=null)document.getElementById('cf-rate').value=p.rate;
       if(p.zmw!=null)document.getElementById('cf-zmw').value=p.zmw;
+      // Transaction fee (fee + VAT) from the receipt; ignored when the user chose the "transfer amount" basis (fee not charged to the account)
+      let feeAED=(p.fee||0)+(p.vat||0);
+      if(!feeAED&&p.totalCharged!=null&&p.amountSent!=null)feeAED=Math.max(0,Math.round((p.totalCharged-p.amountSent)*100)/100);
+      if(basis&&basis.value==='sent')feeAED=0;
+      const feeEl=document.getElementById('cf-fee');if(feeEl)feeEl.value=feeAED>0?feeAED.toFixed(2):'';
+      cfPreview();
       if(p.recipient)document.getElementById('cf-paidto').value=p.recipient;
       const notes=document.getElementById('cf-notes-out');const bits=[`${p.provider} receipt`];if(p.reference)bits.push(`Ref ${p.reference}`);if(p.amountSent!=null&&p.totalCharged!=null&&Math.abs(p.amountSent-p.totalCharged)>0.001)bits.push(`Sent AED ${fmt(p.amountSent)}; charged AED ${fmt(p.totalCharged)}`);const meta=bits.join(' · ');
       if(notes&&!String(notes.value||'').includes(meta))notes.value=notes.value?`${notes.value} | ${meta}`:meta;
-      receiptStatus(`<div style="margin-top:9px;padding:8px 10px;background:#065f4630;border:1px solid var(--accent);border-radius:8px;font-size:9px;color:var(--accent);">✓ Receipt values applied. Review Amount, Date, Rate, ZMW, Paid To, purpose and category, then use the existing Save Expense Record button.</div>`);
+      receiptStatus(`<div style="margin-top:9px;padding:8px 10px;background:#065f4630;border:1px solid var(--accent);border-radius:8px;font-size:9px;color:var(--accent);">✓ Receipt values applied. Review Amount, Transaction fee, Date, Rate, ZMW received, Paid To, purpose and category, then use the existing Save Expense Record button.</div>`);
     }
     async function handleReceiptUpload(event){
       const file=event.target.files&&event.target.files[0];if(!file)return;
@@ -1705,16 +1737,21 @@
       const amountAED = parseFloat(document.getElementById('cf-amount-out').value) || 0;
       if (amountAED > a.balance) { btnReset(btn); confirmModal('Transaction Blocked',`This expense (AED ${fmt(amountAED)}) exceeds your available balance of AED ${fmt(a.balance)}.`,'🚫','OK','confirm-btn-ok'); return; }
       const rate = parseFloat(document.getElementById('cf-rate').value) || 0;
-      let zmw = parseFloat(document.getElementById('cf-zmw').value) || 0;
-      if (rate > 0 && zmw === 0 && amountAED > 0) zmw = parseFloat((amountAED * rate).toFixed(2));
+      const c = cfCalc();
+      if (c.feeNeedsRate) { btnReset(btn); toast('Enter the exchange rate so the transaction fee can be booked in ZMW'); return; }
+      const zmw = c.zmw;
       const notes = document.getElementById('cf-notes-out').value;
       const paidTo = document.getElementById('cf-paidto').value;
       const eDate = document.getElementById('cf-edate').value;
-      const cfId = await addCashflow({sn:db.cashflow.length+1,type:'out',partner:'',amountAED,transferDate:'',exchangeDate:eDate,exchRate:rate,zmwEquiv:zmw,notes});
+      const cfId = await addCashflow({sn:db.cashflow.length+1,type:'out',partner:'',amountAED,transferDate:'',exchangeDate:eDate,exchRate:rate,zmwEquiv:c.budget,notes});
       if (document.getElementById('cf-also-exp').checked) {
         const catSel=document.getElementById('cf-cat').value;
         const category=catSel==='__custom'?document.getElementById('cf-cat-custom').value:catSel;
         await addExpense({date:eDate||new Date().toISOString().slice(0,10),amount:zmw,paidTo:paidTo||'Unspecified',purpose:notes,linkedCfId:cfId,linkedCfIds:null,category:category||''});
+      }
+      if (cfId && c.feeZmw > 0) {
+        const refM = /Ref\s+([A-Z0-9][A-Z0-9 ]*[A-Z0-9])/.exec(notes || '');
+        await addExpense({date:eDate||new Date().toISOString().slice(0,10),amount:c.feeZmw,paidTo:'Transaction Fee',purpose:'Transaction fee (AED '+fmt(c.fee)+')'+(refM?' Ref '+refM[1]:''),linkedCfId:cfId,linkedCfIds:null,category:'Transaction Fee'});
       }
       await loadFromCloud(); btnReset(btn); toast('✓ Expense record saved & linked'); tab = 'cashflow'; render();
     }
