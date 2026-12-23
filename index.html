@@ -1321,10 +1321,10 @@
         ${fld('Type', `<select id="inc-type" style="${inputS}"><option ${v.type === 'Crop sale' ? 'selected' : ''}>Crop sale</option><option ${v.type === 'Other income' ? 'selected' : ''}>Other income</option></select>`)}
         ${fld('Crop or item', `<input id="inc-item" list="inc-items" value="${val(v.item)}" placeholder="e.g. Maize" autocomplete="off" style="${inputS}"/>`)}
         ${fld('Buyer', `<input id="inc-buyer" list="inc-buyers" value="${val(v.buyer)}" placeholder="Who bought it" autocomplete="off" style="${inputS}"/>`)}
-        ${fld('Quantity', `<input id="inc-qty" type="number" step="0.001" min="0" value="${val(v.qty || '')}" placeholder="0" oninput="incomeCalc()" style="${inputS}"/>`)}
+        ${fld('Quantity', `<input id="inc-qty" type="number" step="0.001" min="0" value="${val(v.qty || '')}" placeholder="0" oninput="incomeCalc('qty')" style="${inputS}"/>`)}
         ${fld('Unit', `<select id="inc-unit" style="${inputS}">${INCOME_UNITS.map(u => `<option ${v.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select>`)}
-        ${fld('Unit price (K)', `<input id="inc-price" type="number" step="0.01" min="0" value="${val(v.price || '')}" placeholder="0.00" oninput="incomeCalc()" style="${inputS}"/>`)}
-        ${fld('Total amount (K)', `<input id="inc-amount" type="number" step="0.01" min="0" value="${val(v.amount || '')}" placeholder="Quantity × unit price" style="${inputS}"/>`)}
+        ${fld('Unit price (K)', `<input id="inc-price" type="number" step="0.01" min="0" value="${val(v.price || '')}" placeholder="0.00" oninput="incomeCalc('price')" style="${inputS}"/>`)}
+        ${fld('Total amount (K)', `<input id="inc-amount" type="number" step="0.01" min="0" value="${val(v.amount || '')}" placeholder="Quantity × unit price" oninput="this.dataset.auto='0'" style="${inputS}"/>`)}
         ${fld('Payment', `<select id="inc-status" onchange="incomeStatusChange()" style="${inputS}">${['Paid in full', 'Part paid', 'Not yet paid'].map(x => `<option ${stLabel === x ? 'selected' : ''}>${x}</option>`).join('')}</select>`)}
         <div id="inc-received-wrap" style="display:${st === 'Part paid' ? 'block' : 'none'};">${fld('Amount received (K)', `<input id="inc-received" type="number" step="0.01" min="0" value="${val(v.received || '')}" placeholder="0.00" style="${inputS}"/>`)}</div>
         ${fld('Reference', `<input id="inc-ref" value="${val(v.ref)}" placeholder="Invoice, receipt or delivery note no." style="${inputS}"/>`)}
@@ -1343,9 +1343,13 @@
       <button onclick="saveIncome(${r.id})" style="margin-top:18px;width:100%;padding:12px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;">Save changes</button>
     </div></div>`;
     }
-    function incomeCalc() {
-      const q = parseFloat(document.getElementById('inc-qty').value) || 0, p = parseFloat(document.getElementById('inc-price').value) || 0;
-      if (q > 0 && p > 0) document.getElementById('inc-amount').value = (Math.round(q * p * 100) / 100).toFixed(2);
+    // Total = quantity x unit price. Clearing the unit price clears the total; clearing the quantity clears it only when it was calculated (never a total typed by hand).
+    function incomeCalc(src) {
+      const qEl = document.getElementById('inc-qty'), pEl = document.getElementById('inc-price'), aEl = document.getElementById('inc-amount');
+      const q = parseFloat(qEl.value) || 0, p = parseFloat(pEl.value) || 0;
+      if (q > 0 && p > 0) { aEl.value = (Math.round(q * p * 100) / 100).toFixed(2); aEl.dataset.auto = '1'; return }
+      if (src === 'price' && String(pEl.value).trim() === '') aEl.value = '';
+      else if (src === 'qty' && String(qEl.value).trim() === '' && aEl.dataset.auto === '1') aEl.value = '';
     }
     function incomeStatusChange() {
       const part = document.getElementById('inc-status').value === 'Part paid';
