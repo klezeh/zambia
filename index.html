@@ -1719,17 +1719,17 @@
         <div class="receipt-import-card">
           <input id="receipt-file" type="file" accept="application/pdf,image/*" style="display:none;" onchange="handleReceiptUpload(event)"/>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-            <div><div style="font-size:11px;font-weight:800;">📄 Import transfer receipt</div><div style="font-size:9px;color:var(--muted);margin-top:2px;">Reads PDF or image receipts, extracts CF-OUT values, then lets you review before saving.</div></div>
+            <div><div style="font-size:11px;font-weight:800;">📄 Import transfer receipt</div><div style="font-size:9px;color:var(--muted);margin-top:2px;">Reads PDF or image transfer receipts. Remitly and Taptap Send are read precisely; other providers are read by their labels, so check every value before saving.</div></div>
             <button type="button" class="receipt-import-btn" onclick="document.getElementById('receipt-file').click()">Choose Receipt</button>
           </div>
           <div id="receipt-import-status"></div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
-          ${fld('Amount charged (AED, incl. fee)', `<input id="cf-amount-out" type="number" step="0.01" placeholder="0.00" oninput="cfPreview()" style="${inputS}"/>`)}
+          ${fld('Amount sent (AED)', `<input id="cf-amount-out" type="number" step="0.01" placeholder="0.00" oninput="cfPreview()" style="${inputS}"/>`)}
           ${fld('Transaction fee (AED)', `<input id="cf-fee" type="number" step="0.01" min="0" placeholder="Fee + VAT, e.g. 5.25" oninput="cfPreview()" style="${inputS}"/>`)}
           ${fld('Exchange Date', `<input id="cf-edate" type="date" style="${inputS}"/>`)}
           ${fld('Exchange Rate (ZMW/AED)', `<input id="cf-rate" type="number" step="0.0001" placeholder="4.72" oninput="cfPreview()" style="${inputS}"/>`)}
-          ${fld('ZMW received', `<input id="cf-zmw" type="number" step="0.01" placeholder="Auto: (amount − fee) × rate" oninput="cfPreview()" style="${inputS}"/>`)}
+          ${fld('ZMW received', `<input id="cf-zmw" type="number" step="0.01" placeholder="Auto: amount sent × rate" oninput="cfPreview()" style="${inputS}"/>`)}
           ${fld('Paid To', `<input id="cf-paidto" placeholder="e.g. Arthur, Steve, Tapison" style="${inputS}"/>`)}
         </div>
         <div id="cf-fee-preview" style="display:none;"></div>
@@ -1798,18 +1798,18 @@
       document.getElementById('cf-out-fields').style.display = isIn ? 'none' : 'block';
     }
 
-    // Transaction fee is part of the cash-out: the AED amount charged includes it, the budget includes it,
-    // and it is booked automatically as a "Transaction Fee" expense linked to the same cash-out.
+    // Amount sent is what the recipient is paid for. The transaction fee is charged on top, so the AED deducted
+    // is sent + fee. The budget includes the fee, and the fee is booked as a "Transaction Fee" expense.
     function cfCalc() {
       const num = id => { const el = document.getElementById(id); const v = el ? parseFloat(el.value) : NaN; return Number.isFinite(v) ? v : 0 };
       const r2 = n => Math.round(n * 100) / 100;
-      const amount = Math.max(0, num('cf-amount-out')); let fee = Math.max(0, num('cf-fee')); if (fee > amount) fee = amount;
+      const amount = Math.max(0, num('cf-amount-out')), fee = Math.max(0, num('cf-fee'));
       const rate = num('cf-rate'), zmwManual = Math.max(0, num('cf-zmw'));
-      const sent = r2(amount - fee);
-      const zmw = zmwManual || (rate > 0 ? r2(sent * rate) : 0);
-      const useRate = rate > 0 ? rate : (zmwManual > 0 && sent > 0 ? zmwManual / sent : 0);
+      const total = r2(amount + fee);
+      const zmw = zmwManual || (rate > 0 ? r2(amount * rate) : 0);
+      const useRate = rate > 0 ? rate : (zmwManual > 0 && amount > 0 ? zmwManual / amount : 0);
       const feeZmw = fee > 0 && useRate > 0 ? r2(fee * useRate) : 0;
-      return { amount, fee, sent, zmw, feeZmw, budget: r2(zmw + feeZmw), feeNeedsRate: fee > 0 && !(useRate > 0) };
+      return { amount, fee, sent: amount, total, zmw, feeZmw, budget: r2(zmw + feeZmw), feeNeedsRate: fee > 0 && !(useRate > 0) };
     }
     function cfPreview() {
       const el = document.getElementById('cf-fee-preview'); if (!el) return;
@@ -1818,7 +1818,7 @@
       el.style.display = 'block';
       el.innerHTML = c.feeNeedsRate
         ? `<div class="warn-box">Enter the exchange rate (or the ZMW received) so the fee can be booked in ZMW.</div>`
-        : `<div style="margin-top:12px;padding:10px 12px;background:var(--surface2);border-radius:8px;font-size:11px;color:var(--muted);line-height:1.7;">Recipient receives <b style="color:var(--text);">K ${fmt(c.zmw)}</b> (AED ${fmt(c.sent)}) · Transaction fee <b style="color:var(--text);">K ${fmt(c.feeZmw)}</b> (AED ${fmt(c.fee)}) · Cash-out budget <b style="color:var(--text);">K ${fmt(c.budget)}</b>. The fee is added to Expenses automatically under “Transaction Fee”.</div>`;
+        : `<div style="margin-top:12px;padding:10px 12px;background:var(--surface2);border-radius:8px;font-size:11px;color:var(--muted);line-height:1.7;">Recipient receives <b style="color:var(--text);">K ${fmt(c.zmw)}</b> (AED ${fmt(c.sent)}) · Transaction fee <b style="color:var(--text);">K ${fmt(c.feeZmw)}</b> (AED ${fmt(c.fee)}) · Total deducted <b style="color:var(--text);">AED ${fmt(c.total)}</b> · Cash-out budget <b style="color:var(--text);">K ${fmt(c.budget)}</b>. The fee is added to Expenses automatically under “Transaction Fee”.</div>`;
     }
 
     // Check if expense amount exceeds linked cashflow-out budget
@@ -1873,11 +1873,18 @@
     function receiptMatch(text,re,group=1){const m=text.match(re);return m?String(m[group]||'').trim():''}
     function receiptDateISO(v){
       if(!v)return'';
-      const s=String(v).trim();
-      const iso=s.match(/(20\d{2})-(\d{2})-(\d{2})/);if(iso)return`${iso[1]}-${iso[2]}-${iso[3]}`;
-      const dmy=s.match(/(\d{1,2})\s+([A-Za-z]{3,9}),?\s+(20\d{2})/);
-      if(dmy){const mons={jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12'};const mm=mons[dmy[2].slice(0,3).toLowerCase()];if(mm)return`${dmy[3]}-${mm}-${String(dmy[1]).padStart(2,'0')}`}
-      return'';
+      const str=String(v).trim();
+      const mons={jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12'};
+      const mon=x=>mons[String(x).slice(0,3).toLowerCase()]||'';
+      const pad=x=>String(x).padStart(2,'0');
+      const found=[];
+      let m;
+      if(m=/(20\d{2})-(\d{2})-(\d{2})/.exec(str))found.push({i:m.index,v:`${m[1]}-${m[2]}-${m[3]}`});
+      if(m=/(\d{1,2})\s*[ \-\/.]\s*([A-Za-z]{3,9}),?\s*[ \-\/.]?\s*(20\d{2})/.exec(str)){const mm=mon(m[2]);if(mm)found.push({i:m.index,v:`${m[3]}-${mm}-${pad(m[1])}`})}
+      if(m=/\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})/.exec(str)){const mm=mon(m[1]);if(mm)found.push({i:m.index,v:`${m[3]}-${mm}-${pad(m[2])}`})}
+      if(m=/(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})/.exec(str)){let d=+m[1],mo=+m[2];if(mo>12&&d<=12){const t=d;d=mo;mo=t}if(mo>=1&&mo<=12&&d>=1&&d<=31)found.push({i:m.index,v:`${m[3]}-${pad(mo)}-${pad(d)}`})}
+      found.sort((x,y)=>x.i-y.i);
+      return found.length?found[0].v:'';
     }
     function normalizeReceiptText(raw){return String(raw||'').replace(/\u00a0/g,' ').replace(/[ \t]+/g,' ').replace(/\r/g,'\n').replace(/\n{3,}/g,'\n\n').trim()}
     function loadReceiptScript(src,test){
@@ -1924,10 +1931,63 @@
       return result.data.text||'';
     }
 
+    // Generic reader for providers without a dedicated branch. It looks for common label wordings
+    // (Wise, WorldRemit, Western Union, bank remittance slips, mobile money, invoices). Always reviewed by the user.
+    function parseGenericReceipt(text,flat,p){
+      const NUM='([0-9][0-9,]*(?:\\.\\d+)?)';
+      const lab=(labels,t)=>{
+        for(const l of labels){
+          const m=new RegExp('(?:^|[^A-Za-z])(?:'+l+')\\b[^0-9\\n]{0,30}?'+NUM,'i').exec(t||text);
+          if(m){const n=receiptMoney(m[1]);if(n!==null)return n}
+        }
+        return null;
+      };
+      const hasAED=/\bAED\b|د\.إ|\bDhs?\b/i.test(flat);
+      const hasZMW=/\bZMW\b|\bZK\b|(?<![A-Za-z])K\s?\d/i.test(flat);
+      const other=(flat.match(/\b(USD|GBP|EUR|ZAR|KES|NGN|GHS|INR|PKR|CAD|AUD)\b/gi)||[]).map(x=>x.toUpperCase());
+      p.currencyOther=[...new Set(other)];
+      p.zmwOnly=!hasAED&&hasZMW;
+      const FEE=['(?<!vat on )(?<!total )transfer fees?','(?<!vat on )(?<!total )service (?:fees?|charges?)','(?<!vat on )(?<!total )fees?','(?<!vat on )(?<!total )charges','(?<!vat on )commission'];
+      const VAT=['vat(?: on (?:charges|fees?|commission))?','tax'];
+      const TOTAL=['total (?:amount )?(?:to be )?(?:paid|charged|debited|payable)','total debit(?:ed)?(?: amount)?','total amount','total','you pay','amount paid','total cost'];
+      if(!p.zmwOnly){
+        p.amountSent=lab(['you sent','sending amount','send amount','amount sent','transfer amount','amount to send','amount transferred','remittance amount','payment amount','principal(?: amount)?'])
+          ??(()=>{const m=new RegExp('(?:^|\\n)\\s*Amount\\b[^0-9\\n]{0,15}'+NUM,'i').exec(text);return m?receiptMoney(m[1]):null})();
+        p.fee=lab(FEE);
+        p.vat=lab(VAT);
+        p.totalCharged=lab(TOTAL);
+      } else {
+        p.feeZmw=lab(FEE);p.fee=p.feeZmw;
+      }
+      // ZMW received by the recipient
+      p.zmw=lab(['recipient gets','receiver gets','recipient receives','receiver receives','beneficiary receives','total to recipient','they receive','equivalent zmw amount','equivalent amount','credit amount','amount received']);
+      if(p.zmw===null&&p.zmwOnly)p.zmw=lab(TOTAL);
+      if(p.zmw===null){
+        const vals=[];let m;const re=new RegExp('(?:(?:ZMW|ZK)\\s?'+NUM+'|(?<![A-Za-z])K\\s?'+NUM+'|'+NUM+'\\s?(?:ZMW|ZK)\\b)','gi');
+        while((m=re.exec(flat))){const n=receiptMoney(m[1]||m[2]||m[3]);if(n!==null)vals.push(n)}
+        if(vals.length)p.zmw=p.zmwOnly?vals[0]:Math.max(...vals);
+      }
+      // Exchange rate
+      let rm=/\b1(?:\.0+)?\s*AED\s*=\s*(?:ZMW|ZK|K)?\s*([0-9][0-9,]*(?:\.\d+)?)/i.exec(flat);
+      p.rate=rm?receiptMoney(rm[1]):lab(['(?:exchange |fx )?rate']);
+      if(p.rate!==null&&(p.rate<=0.01||p.rate>=1000||p.rate===1))p.rate=null;
+      // Recipient
+      const stop=/^(gets|receives|will|amount|name|phone|number|details|currency|bank|country|account|mobile|of)$/i;
+      const nameRe=/(?:^|[^A-Za-z])(?:recipient name|beneficiary name|receiver name|beneficiary|recipient|receiver|payee|paid to|sent to|send to)\b\s*[:\-]?\s*([A-Za-z][A-Za-z .'\-]{2,40}?)(?=\s{2,}|\n|[.,;]|$|\s+(?:Fee|Amount|Date|Phone|Account|Mobile|Transaction|Ref|ZMW|AED|K\s?\d))/gi;
+      let nm;while((nm=nameRe.exec(text))){const first=nm[1].trim().split(/\s+/)[0];if(!stop.test(first)){p.recipient=nm[1].trim();break}}
+      // Date
+      const dl=/(?:value date|date of transfer|transfer date|transaction date|payment date|date|submitted)[^0-9A-Za-z]{0,5}(.{0,28})/i.exec(text);
+      p.date=(dl&&receiptDateISO(dl[1]))||receiptDateISO(text);
+      // Reference
+      const rr=/(?:^|[^A-Za-z])(?:transaction (?:id|ref(?:erence)?(?: no\.?| number)?)|transfer (?:number|id|ref(?:erence)?)|reference(?: no\.?| number)?|ref(?: no\.?)?|mtcn|invoice(?: no\.?| number)?|receipt(?: no\.?| number)|confirmation (?:code|number))\.?\s*[:#]?\s*(?:No\.?\s*)?([A-Z0-9][A-Z0-9-]*\d[A-Z0-9-]*(?:\s\d{3,4}){0,3})/i.exec(text);
+      p.reference=rr?rr[1].trim():'';
+    }
+
     function parseReceiptText(raw){
       const text=normalizeReceiptText(raw);const flat=text.replace(/\n/g,' ');
       const isTaptap=/taptap\s*send/i.test(flat);const isRemitly=/remitly/i.test(flat);
-      const p={provider:isTaptap?'Taptap Send':isRemitly?'Remitly':'Other',recipient:'',amountSent:null,fee:null,vat:null,totalCharged:null,rate:null,zmw:null,date:'',reference:'',method:'',delivery:''};
+      const named=(/(wise|worldremit|western union|moneygram|sendwave|lemfi|wari|ria money|xoom|mtn|airtel|zamtel|invoice)/i.exec(flat)||[])[1];
+      const p={provider:isTaptap?'Taptap Send':isRemitly?'Remitly':(named?(named.length<=3?named.toUpperCase():named.toLowerCase().replace(/\b\w/g,c=>c.toUpperCase())):'Other'),recipient:'',amountSent:null,fee:null,vat:null,totalCharged:null,rate:null,zmw:null,date:'',reference:'',method:'',delivery:''};
 
       if(isTaptap){
         p.recipient=receiptMatch(flat,/Recipient Name\s+(.+?)(?=\s+Recipient Phone Number)/i);
@@ -1951,23 +2011,31 @@
         p.method=receiptMatch(flat,/Payment Method\s+(.+?)(?=\s+Amount Sent|\s+Fee|$)/i);
         p.delivery=receiptMatch(flat,/Bank\s+(.+?)(?=\s+Currency)/i);
       } else {
-        p.recipient=receiptMatch(flat,/(?:Recipient Name|Recipient)\s+(.+?)(?=\s+(?:Recipient Phone|Payment Details|Transfer Amount|Amount Sent|Currency))/i);
-        p.amountSent=receiptMoney(receiptMatch(flat,/(?:Transfer Amount|Amount Sent)\s+(?:AED\s*)?([0-9,.]+)/i));
-        p.fee=receiptMoney(receiptMatch(flat,/(?:Transfer Fee|Fee)\s+(?:AED\s*)?([0-9,.]+)/i));
-        p.totalCharged=receiptMoney(receiptMatch(flat,/(?:Total Charged|Total Amount Charged)[\s\S]{0,60}?(?:AED\s*)?([0-9,.]+)/i));
-        p.rate=receiptMoney(receiptMatch(flat,/(?:AED\s*)?1\s*=\s*(?:ZMW\s*)?([0-9,.]+)/i)||receiptMatch(flat,/1\s*AED\s*=\s*([0-9,.]+)\s*ZMW/i));
-        p.zmw=receiptMoney(receiptMatch(flat,/Total to Recipient\s+(?:ZMW|ZK)\s*([0-9,.]+)/i));
-        p.date=receiptDateISO(receiptMatch(flat,/(?:Transfer Date|Submitted|Date)\s+((?:20\d{2}-\d{2}-\d{2})|(?:\d{1,2}\s+[A-Za-z]{3,9},?\s+20\d{2}))/i));
-        p.reference=receiptMatch(flat,/(?:Transaction ID|Reference No\.?|Reference)\s+([A-Z0-9 -]+)/i);
+        parseGenericReceipt(text,flat,p);
       }
 
       // Clean stray receipt initials (some PDFs place the avatar initials beside the recipient name).
       if(p.recipient)p.recipient=p.recipient.replace(/\s+[A-Z]{1,3}$/,'').replace(/\s{2,}/g,' ').trim();
 
-      // Safe derivations only when the receipt itself supplied both rate and recipient amount.
-      if(!p.amountSent&&p.zmw&&p.rate)p.amountSent=Math.round((p.zmw/p.rate)*100)/100;
-      if(!p.totalCharged&&p.amountSent!=null)p.totalCharged=Math.round((p.amountSent+(p.fee||0)+(p.vat||0))*100)/100;
-      const core=[p.amountSent,p.totalCharged,p.rate,p.zmw,p.date,p.recipient].filter(v=>v!==null&&v!==undefined&&v!=='').length;
+      // Derivations are only made from values that the receipt itself printed, and each one is reported to the user.
+      const r2=n=>Math.round(n*100)/100;p.derived=[];
+      const feeKnown=(p.fee||0)+(p.vat||0);
+      if(!p.zmwOnly){
+        if(p.amountSent==null&&p.totalCharged!=null&&(p.fee!=null||p.vat!=null)){p.amountSent=r2(p.totalCharged-feeKnown);p.derived.push('Amount sent = total charged − fee')}
+        if(p.amountSent==null&&p.zmw&&p.rate){p.amountSent=r2(p.zmw/p.rate);p.derived.push('Amount sent = ZMW ÷ rate')}
+        if(p.fee==null&&p.vat==null&&p.totalCharged!=null&&p.amountSent!=null&&p.totalCharged>p.amountSent){p.fee=r2(p.totalCharged-p.amountSent);p.derived.push('Fee = total charged − amount sent')}
+        if(p.totalCharged==null&&p.amountSent!=null){p.totalCharged=r2(p.amountSent+(p.fee||0)+(p.vat||0));p.derived.push('Total charged = amount sent + fee')}
+        if(p.rate==null&&p.zmw&&p.amountSent){p.rate=Math.round(p.zmw/p.amountSent*10000)/10000;p.derived.push('Rate = ZMW ÷ amount sent')}
+        if(p.zmw==null&&p.rate&&p.amountSent){p.zmw=r2(p.amountSent*p.rate);p.derived.push('ZMW = amount sent × rate')}
+      }
+      p.warnings=[];
+      if(p.zmwOnly)p.warnings.push('This receipt shows ZMW amounts only. The cash-out form needs AED, so enter the AED amount sent and the rate yourself.');
+      if(p.currencyOther&&p.currencyOther.length&&!p.zmwOnly&&!/\bAED\b/i.test(flat))p.warnings.push('Amounts are in '+p.currencyOther.join('/')+', not AED.');
+      if(!p.zmwOnly&&p.totalCharged!=null&&p.amountSent!=null&&Math.abs(p.totalCharged-(p.amountSent+(p.fee||0)+(p.vat||0)))>0.02)p.warnings.push('Total charged does not equal amount sent + fee. Check the figures.');
+      const coreVals={'Recipient':p.recipient,'Amount sent':p.amountSent,'Total charged':p.totalCharged,'Exchange rate':p.rate,'Recipient receives':p.zmw,'Date':p.date};
+      p.missing=Object.keys(coreVals).filter(k=>coreVals[k]===null||coreVals[k]===undefined||coreVals[k]==='');
+      if(p.zmwOnly)p.missing=p.missing.filter(k=>!['Amount sent','Total charged','Exchange rate'].includes(k));
+      const core=Object.keys(coreVals).length-Object.keys(coreVals).filter(k=>coreVals[k]===null||coreVals[k]===undefined||coreVals[k]==='').length;
       p.detected=core;
       p.raw=text;
       return p;
@@ -1978,23 +2046,24 @@
       return db.cashflow.find(r=>String(r.notes||'').replace(/\s+/g,'').toLowerCase().includes(key))||null;
     }
     function renderReceiptPreview(p){
-      _receiptParsed=p;const dup=receiptDuplicate(p);const hasCore=(p.totalCharged||p.amountSent)&&p.zmw&&p.rate;
+      _receiptParsed=p;const dup=receiptDuplicate(p);const hasCore=p.zmwOnly?!!p.zmw:((p.totalCharged||p.amountSent)&&p.zmw&&p.rate);
       const feeTotal=(p.fee||0)+(p.vat||0);
-      const basis=(p.totalCharged!=null&&p.amountSent!=null&&Math.abs(p.totalCharged-p.amountSent)>0.001)
-        ? `<div style="margin-top:9px;">${fld('AED cashflow basis',`<select id="receipt-aed-basis" style="${inputS}"><option value="charged">Total charged — AED ${fmt(p.totalCharged)}</option><option value="sent">Transfer amount — AED ${fmt(p.amountSent)}</option></select>`)}</div>`:'';
+      const notes=[].concat((p.warnings||[]).map(w=>`<div class="warn-box">${receiptEsc(w)}</div>`),
+        (p.missing&&p.missing.length)?[`<div style="margin-top:9px;font-size:9px;color:var(--orange);">Not found on the receipt: ${receiptEsc(p.missing.join(', '))}. Fill these in by hand.</div>`]:[],
+        (p.derived&&p.derived.length)?[`<div style="margin-top:6px;font-size:9px;color:var(--muted);">Calculated, not printed: ${receiptEsc(p.derived.join('; '))}.</div>`]:[]).join('');
       receiptStatus(`<div style="margin-top:10px;padding:12px;background:var(--surface);border:1px solid ${dup?'var(--red)':'var(--border)'};border-radius:9px;">
         <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start;"><div><div style="font-size:10px;font-weight:800;">${receiptEsc(p.provider)} receipt detected</div><div style="font-size:9px;color:var(--muted);">${p.detected}/6 core fields detected · Review before applying</div></div><span style="font-size:16px;">${hasCore?'✅':'⚠️'}</span></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin-top:9px;font-size:9px;">
           <div style="color:var(--muted);">Recipient</div><div style="font-weight:700;">${receiptEsc(p.recipient||'Not found')}</div>
-          <div style="color:var(--muted);">Transfer amount</div><div>AED ${p.amountSent!=null?fmt(p.amountSent):'—'}</div>
-          <div style="color:var(--muted);">Fee / VAT</div><div>AED ${fmt(feeTotal)}</div>
+          <div style="color:var(--muted);">Amount sent</div><div>AED ${p.amountSent!=null?fmt(p.amountSent):'—'}</div>
+          <div style="color:var(--muted);">Transaction fee (fee + VAT)</div><div>${p.zmwOnly?(p.feeZmw!=null?'K '+fmt(p.feeZmw):'—'):'AED '+fmt(feeTotal)}</div>
           <div style="color:var(--muted);">Total charged</div><div style="font-weight:700;">AED ${p.totalCharged!=null?fmt(p.totalCharged):'—'}</div>
           <div style="color:var(--muted);">Exchange rate</div><div>${p.rate!=null?fmt(p.rate):'—'} ZMW/AED</div>
           <div style="color:var(--muted);">Recipient receives</div><div style="font-weight:700;">K ${p.zmw!=null?fmtI(p.zmw):'—'}</div>
           <div style="color:var(--muted);">Date</div><div>${receiptEsc(p.date||'Not found')}</div>
           <div style="color:var(--muted);">Reference</div><div>${receiptEsc(p.reference||'Not found')}</div>
         </div>
-        ${basis}
+        ${notes}
         ${dup?`<div class="warn-box">⚠️ Possible duplicate: this reference already appears in Cash Flow #${receiptEsc(dup.sn||dup.id)}.</div>`:''}
         <div style="margin-top:9px;font-size:9px;color:var(--muted);">The receipt does not state the farm expense purpose/category. Add or edit those before saving, especially when “Also add to Expenses” is enabled. The fee and VAT are filled into “Transaction fee (AED)” and booked as a separate Transaction Fee expense.</div>
         <button type="button" onclick="applyReceiptToCashflow()" ${dup?'disabled':''} style="margin-top:10px;width:100%;padding:9px;background:${dup?'var(--border)':'var(--accent)'};color:#fff;border:none;border-radius:7px;font-size:10px;font-weight:800;${dup?'cursor:not-allowed;opacity:.7;':''}">${dup?'Duplicate reference detected':'Apply to Cashflow-OUT'}</button>
@@ -2002,21 +2071,21 @@
     }
     function applyReceiptToCashflow(){
       const p=_receiptParsed;if(!p)return;
-      const basis=document.getElementById('receipt-aed-basis');const amount=(basis&&basis.value==='sent')?p.amountSent:(p.totalCharged??p.amountSent);
-      if(amount!=null)document.getElementById('cf-amount-out').value=amount.toFixed(2);
-      if(p.date)document.getElementById('cf-edate').value=p.date;
-      if(p.rate!=null)document.getElementById('cf-rate').value=p.rate;
-      if(p.zmw!=null)document.getElementById('cf-zmw').value=p.zmw;
-      // Transaction fee (fee + VAT) from the receipt; ignored when the user chose the "transfer amount" basis (fee not charged to the account)
+      // Amount sent goes in the amount field. The fee (fee + VAT) goes in its own field and is added on top.
       let feeAED=(p.fee||0)+(p.vat||0);
       if(!feeAED&&p.totalCharged!=null&&p.amountSent!=null)feeAED=Math.max(0,Math.round((p.totalCharged-p.amountSent)*100)/100);
-      if(basis&&basis.value==='sent')feeAED=0;
+      const amount=p.amountSent!=null?p.amountSent:(p.totalCharged!=null?Math.max(0,Math.round((p.totalCharged-feeAED)*100)/100):null);
+      if(p.zmwOnly)feeAED=0;
+      if(amount!=null&&!p.zmwOnly)document.getElementById('cf-amount-out').value=amount.toFixed(2);
+      if(p.date)document.getElementById('cf-edate').value=p.date;
+      if(p.rate!=null&&!p.zmwOnly)document.getElementById('cf-rate').value=p.rate;
+      if(p.zmw!=null)document.getElementById('cf-zmw').value=p.zmw;
       const feeEl=document.getElementById('cf-fee');if(feeEl)feeEl.value=feeAED>0?feeAED.toFixed(2):'';
       cfPreview();
       if(p.recipient)document.getElementById('cf-paidto').value=p.recipient;
-      const notes=document.getElementById('cf-notes-out');const bits=[`${p.provider} receipt`];if(p.reference)bits.push(`Ref ${p.reference}`);if(p.amountSent!=null&&p.totalCharged!=null&&Math.abs(p.amountSent-p.totalCharged)>0.001)bits.push(`Sent AED ${fmt(p.amountSent)}; charged AED ${fmt(p.totalCharged)}`);const meta=bits.join(' · ');
+      const notes=document.getElementById('cf-notes-out');const bits=[`${p.provider} receipt`];if(p.reference)bits.push(`Ref ${p.reference}`);const meta=bits.join(' · ');
       if(notes&&!String(notes.value||'').includes(meta))notes.value=notes.value?`${notes.value} | ${meta}`:meta;
-      receiptStatus(`<div style="margin-top:9px;padding:8px 10px;background:#065f4630;border:1px solid var(--accent);border-radius:8px;font-size:9px;color:var(--accent);">✓ Receipt values applied. Review Amount, Transaction fee, Date, Rate, ZMW received, Paid To, purpose and category, then use the existing Save Expense Record button.</div>`);
+      receiptStatus(`<div style="margin-top:9px;padding:8px 10px;background:#065f4630;border:1px solid var(--accent);border-radius:8px;font-size:9px;color:var(--accent);">✓ Receipt values applied. Review Amount sent, Transaction fee, Date, Rate, ZMW received, Paid To, purpose and category, then use the existing Save Expense Record button.</div>`);
     }
     async function handleReceiptUpload(event){
       const file=event.target.files&&event.target.files[0];if(!file)return;
@@ -2055,10 +2124,10 @@
       const btn=event.target;btnLoad(btn);
       const db = getDB();
       const a = analytics(db);
-      const amountAED = parseFloat(document.getElementById('cf-amount-out').value) || 0;
-      if (amountAED > a.balance) { btnReset(btn); confirmModal('Transaction Blocked',`This expense (AED ${fmt(amountAED)}) exceeds your available balance of AED ${fmt(a.balance)}.`,'🚫','OK','confirm-btn-ok'); return; }
-      const rate = parseFloat(document.getElementById('cf-rate').value) || 0;
       const c = cfCalc();
+      const amountAED = c.total;
+      if (amountAED > a.balance) { btnReset(btn); confirmModal('Transaction Blocked',`This expense (AED ${fmt(amountAED)}${c.fee>0?', including the fee':''}) exceeds your available balance of AED ${fmt(a.balance)}.`,'🚫','OK','confirm-btn-ok'); return; }
+      const rate = parseFloat(document.getElementById('cf-rate').value) || 0;
       if (c.feeNeedsRate) { btnReset(btn); toast('Enter the exchange rate so the transaction fee can be booked in ZMW'); return; }
       const zmw = c.zmw;
       const notes = document.getElementById('cf-notes-out').value;
