@@ -362,16 +362,16 @@
       return data?data.id:null;
     }
     async function updateCashflowDB(id,rec){
-      await supa.from('cashflow').update({sn:rec.sn,type:rec.type,partner:rec.partner,amount_aed:rec.amountAED,transfer_date:rec.transferDate,exchange_date:rec.exchangeDate,exch_rate:rec.exchRate,zmw_equiv:rec.zmwEquiv,notes:rec.notes}).eq('id',id);
+      await supa.from('cashflow').update({sn:rec.sn,type:rec.type,partner:rec.partner,amount_aed:rec.amountAED,transfer_date:rec.transferDate,exchange_date:rec.exchangeDate,exch_rate:rec.exchRate,zmw_equiv:rec.zmwEquiv,notes:rec.notes}).eq('id',id).then(r=>{if(r&&r.error)throw r.error});
     }
     async function addExpense(rec){
       const{data}=await supa.from('expenses').insert({date:rec.date,amount:rec.amount,paid_to:rec.paidTo,purpose:rec.purpose,category:rec.category||'',linked_cf_id:rec.linkedCfId||null,linked_cf_ids:rec.linkedCfIds||null}).select().single();
       return data?data.id:null;
     }
     async function updateExpenseDB(id,rec){
-      await supa.from('expenses').update({date:rec.date,amount:rec.amount,paid_to:rec.paidTo,purpose:rec.purpose,category:rec.category||'',linked_cf_id:rec.linkedCfId||null,linked_cf_ids:rec.linkedCfIds||null}).eq('id',id);
+      await supa.from('expenses').update({date:rec.date,amount:rec.amount,paid_to:rec.paidTo,purpose:rec.purpose,category:rec.category||'',linked_cf_id:rec.linkedCfId||null,linked_cf_ids:rec.linkedCfIds||null}).eq('id',id).then(r=>{if(r&&r.error)throw r.error});
     }
-    async function deleteRecord(table,id){await supa.from(table).delete().eq('id',id)}
+    async function deleteRecord(table,id){const{error}=await supa.from(table).delete().eq('id',id);if(error)throw error}
     async function migrateToCloud(){
       const migrated=localStorage.getItem('farm_migrated_supabase');
       if(migrated)return;
@@ -385,6 +385,7 @@
       localStorage.setItem('farm_migrated_supabase','1');
       toast('✓ Data migrated to cloud!');
     }
+    function nextSn(){return (dbCache.cashflow||[]).reduce((m,r)=>Math.max(m,r.sn||0),0)+1}
     function nextId(a){return a.length?Math.max(...a.map(r=>r.id))+1:1}
     // Funding order: an expense linked to ONE receipt is funded by that receipt first; expenses shared across receipts then use what is left
     // (in id order, and the last receipt in the list takes any overflow). expAllocations() further down mirrors this exactly.
@@ -744,7 +745,7 @@
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:stretch;">
       <div style="${card}">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;">${title('Spend by Category')}<div style="font-size:12px;color:var(--muted);">${cg.length} categories · K ${fmtI(ct)}</div></div>
-        ${top.length ? top.map((g, i) => catRow(g.name, g.total, `openCategory('${String(g.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`, i)).join('') : '<div style="font-size:12px;color:var(--muted);">No expenses in this period.</div>'}
+        ${top.length ? top.map((g, i) => catRow(g.name, g.total, `openCategory('${String(g.name).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;')}')`, i)).join('') : '<div style="font-size:12px;color:var(--muted);">No expenses in this period.</div>'}
         ${rest.length ? catRow(`Other (${rest.length} categories)`, restTotal, "go('categories')", -1) : ''}
         ${cg.length ? `<div onclick="go('categories')" style="font-size:12px;font-weight:600;color:var(--accent);cursor:pointer;">View all categories →</div>` : ''}
       </div>
@@ -930,7 +931,7 @@
     // ═══════════════════════════════════════════════════════════════════════
     // LINKED-RECORD DETAIL PANELS (expand on row click)
     // ═══════════════════════════════════════════════════════════════════════
-    function escH(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }
+    function escH(v) { return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;') }
     function expCfIds(e) { return e.linkedCfIds && e.linkedCfIds.length ? e.linkedCfIds : (e.linkedCfId ? [e.linkedCfId] : []) }
     function expensesForCF(cfId) { return db.expenses.filter(e => expCfIds(e).includes(cfId)).sort((a, b) => String(a.date).localeCompare(String(b.date))) }
     function toggleDtl(id, row) {
@@ -1619,7 +1620,7 @@
           <td style="padding:9px 14px;color:var(--muted);white-space:nowrap;"><span class="chev" style="display:inline-block;width:12px;color:var(--accent);">▸</span>${rowNo.get(r.id)||i+1}</td>
           <td style="padding:9px 14px;white-space:nowrap;">${r.date}</td>
           <td style="padding:9px 14px;text-align:right;font-weight:800;color:var(--accent);font-size:12px;">K ${fmtI(r.amount)}</td>
-          <td style="padding:9px 14px;"><div style="display:flex;align-items:center;gap:7px;"><div style="width:26px;height:26px;background:${pCol[r.paidTo] || '#6b7280'};border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;">${(r.paidTo || '?')[0]}</div><span style="font-weight:600;">${r.paidTo}</span></div></td>
+          <td style="padding:9px 14px;"><div style="display:flex;align-items:center;gap:7px;"><div style="width:26px;height:26px;background:${pCol[r.paidTo] || '#6b7280'};border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;">${escH((r.paidTo || '?')[0])}</div><span style="font-weight:600;">${escH(r.paidTo)}</span></div></td>
           <td style="padding:9px 14px;white-space:nowrap;font-size:11px;">${escH(r.category || 'Uncategorized')}</td>
           <td style="padding:9px 14px;color:var(--muted);font-size:10px;min-width:220px;white-space:normal;word-break:break-word;">${linkDisplay ? linkDisplay + ' ' : ''}${escH(r.purpose)}</td>
           <td onclick="event.stopPropagation()" style="padding:9px 14px;text-align:center;white-space:nowrap;cursor:default;">
@@ -1684,6 +1685,7 @@
 
     // ADD RECORD FORM — with linking
     // ═══════════════════════════════════════════════════════════════════════
+    function cfOptLabel(r) { const ref = cfRef(r), n = cfNote(r).slice(0, 30); return '#' + r.sn + ' - ' + escH(n) + (ref ? ' · ' + escH(ref) : '') }
     function getCfOutOptions(excludeId) {
       return db.cashflow.filter(r => r.type === 'out').map(r => {
         const rem = getRemaining(db, r.id);
@@ -1763,14 +1765,14 @@
       <div style="margin-top:14px;">
         ${fld('Link to Cashflow-OUT', `<select id="exp-link" onchange="checkExpBudget()" style="${inputS}">
           <option value="">— No link (unlinked expense) —</option>
-          ${cfOuts.map(r => `<option value="${r.id}">#${r.sn} - ${(r.notes || '').slice(0, 30)} | Budget: K ${fmtI(r.zmw)} | Remaining: K ${fmtI(r.remaining)}</option>`).join('')}
+          ${cfOuts.map(r => `<option value="${r.id}">${cfOptLabel(r)} | Budget: K ${fmtI(r.zmw)} | Remaining: K ${fmtI(r.remaining)}</option>`).join('')}
         </select>`)}
       </div>
       <!-- Second CF-OUT link (appears when first doesn't cover full amount) -->
       <div id="exp-link2-wrap" style="display:none;margin-top:10px;">
         ${fld('Co-link 2nd Cashflow-OUT (covers remainder)', `<select id="exp-link2" onchange="checkExpBudget()" style="${inputS}">
           <option value="">— Select additional CF-OUT —</option>
-          ${cfOuts.map(r => `<option value="${r.id}">#${r.sn} - ${(r.notes || '').slice(0, 30)} | Remaining: K ${fmtI(r.remaining)}</option>`).join('')}
+          ${cfOuts.map(r => `<option value="${r.id}">${cfOptLabel(r)} | Remaining: K ${fmtI(r.remaining)}</option>`).join('')}
         </select>`)}
       </div>
       <div id="exp-budget-warn" style="display:none;"></div>
@@ -1837,7 +1839,7 @@
         link2Wrap.style.display = 'block';
         // Filter out the already-selected CF-OUT from second dropdown
         const opts = getCfOutOptions().filter(r => r.id !== linkId);
-        link2El.innerHTML = '<option value="">— Select additional CF-OUT —</option>' + opts.map(r => `<option value="${r.id}" ${link2Id === r.id ? 'selected' : ''}>#${r.sn} - ${(r.notes || '').slice(0, 30)} | Remaining: K ${fmtI(r.remaining)}</option>`).join('');
+        link2El.innerHTML = '<option value="">— Select additional CF-OUT —</option>' + opts.map(r => `<option value="${r.id}" ${link2Id === r.id ? 'selected' : ''}>${cfOptLabel(r)} | Remaining: K ${fmtI(r.remaining)}</option>`).join('');
 
         const shortage = amount - remaining;
         let msg = `<div class="warn-box">⚠️ This CF-OUT only covers <strong>K ${fmtI(remaining)}</strong> of K ${fmtI(amount)}. Shortage: <strong>K ${fmtI(shortage)}</strong>.`;
@@ -2109,14 +2111,18 @@
     async function saveCFIn() {
       const btn=event.target;btnLoad(btn);
       const rec = {
-        sn: dbCache.cashflow.length + 1, type: 'in',
+        sn: nextSn(), type: 'in',
         partner: document.getElementById('cf-partner').value,
         amountAED: parseFloat(document.getElementById('cf-amount-in').value) || 0,
         transferDate: document.getElementById('cf-tdate').value,
         exchangeDate: '', exchRate: 0, zmwEquiv: 0,
         notes: document.getElementById('cf-notes-in').value
       };
-      await addCashflow(rec);
+      if (!rec.partner.trim()) { btnReset(btn); toast('Enter the investor / partner name', true); return }
+      if (!(rec.amountAED > 0)) { btnReset(btn); toast('Enter the amount received (AED)', true); return }
+      if (!rec.transferDate) { btnReset(btn); toast('Choose the transfer date', true); return }
+      const inId = await addCashflow(rec);
+      if (!inId) { btnReset(btn); toast('Could not save. Nothing was added, please try again.', true); return }
       await loadFromCloud(); btnReset(btn); toast('✓ Funding record saved'); tab = 'cashflow'; render();
     }
 
@@ -2126,6 +2132,9 @@
       const a = analytics(db);
       const c = cfCalc();
       const amountAED = c.total;
+      if (!(c.amount > 0)) { btnReset(btn); toast('Enter the amount sent (AED)', true); return }
+      if (!(c.zmw > 0)) { btnReset(btn); toast('Enter the exchange rate or the ZMW received', true); return }
+      if (!document.getElementById('cf-edate').value) { btnReset(btn); toast('Choose the exchange date', true); return }
       if (amountAED > a.balance) { btnReset(btn); confirmModal('Transaction Blocked',`This expense (AED ${fmt(amountAED)}${c.fee>0?', including the fee':''}) exceeds your available balance of AED ${fmt(a.balance)}.`,'🚫','OK','confirm-btn-ok'); return; }
       const rate = parseFloat(document.getElementById('cf-rate').value) || 0;
       if (c.feeNeedsRate) { btnReset(btn); toast('Enter the exchange rate so the transaction fee can be booked in ZMW'); return; }
@@ -2133,7 +2142,8 @@
       const notes = document.getElementById('cf-notes-out').value;
       const paidTo = document.getElementById('cf-paidto').value;
       const eDate = document.getElementById('cf-edate').value;
-      const cfId = await addCashflow({sn:db.cashflow.length+1,type:'out',partner:'',amountAED,transferDate:'',exchangeDate:eDate,exchRate:rate,zmwEquiv:c.budget,notes});
+      const cfId = await addCashflow({sn:nextSn(),type:'out',partner:'',amountAED,transferDate:'',exchangeDate:eDate,exchRate:rate,zmwEquiv:c.budget,notes});
+      if (!cfId) { btnReset(btn); toast('Could not save. Nothing was added, please try again.', true); return }
       if (document.getElementById('cf-also-exp').checked) {
         const catSel=document.getElementById('cf-cat').value;
         const category=catSel==='__custom'?document.getElementById('cf-cat-custom').value:catSel;
@@ -2157,6 +2167,8 @@
       let linkedCfIds = [];
       if (linkedCfId) linkedCfIds.push(linkedCfId);
       if (linkedCfId2 && linkedCfId2 !== linkedCfId) linkedCfIds.push(linkedCfId2);
+      if (!document.getElementById('exp-date').value) { btnReset(btn); toast('Choose the expense date', true); return }
+      if (!(amount > 0)) { btnReset(btn); toast('Enter the amount (ZMW)', true); return }
       const catSel=document.getElementById('exp-cat').value;
       const category=catSel==='__custom'?document.getElementById('exp-cat-custom').value:catSel;
       await addExpense({date:document.getElementById('exp-date').value,amount,paidTo:document.getElementById('exp-to').value,purpose:document.getElementById('exp-purpose').value,category:category||'',linkedCfId,linkedCfIds:linkedCfIds.length?linkedCfIds:null});
@@ -2164,9 +2176,13 @@
     }
 
     async function delRec(table, id) {
+      if (table === 'cashflow' && typeof expensesForCF === 'function') {
+        const n = expensesForCF(id).length;
+        if (n > 0) { await confirmModal('Cannot delete yet', `${n} expense${n === 1 ? ' is' : 's are'} still linked to this cash-out. Unlink or delete them first so no expense loses its funding record.`, '🔗', 'OK', 'confirm-btn-ok'); return }
+      }
       const ok = await confirmModal('Delete Record','Are you sure you want to delete this record? This action cannot be undone.','🗑️','Delete','confirm-btn-danger');
       if (!ok) return;
-      await deleteRecord(table, id);
+      try { await deleteRecord(table, id) } catch (e) { toast('Could not delete: ' + ((e && e.message) || 'unknown error'), true); return }
       await loadFromCloud();
       toast('Deleted');
       render();
@@ -2185,15 +2201,15 @@
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
         ${fld('Type', `<select id="e-type" style="${inputS}"><option value="in" ${r.type === 'in' ? 'selected' : ''}>↓ IN</option><option value="out" ${r.type === 'out' ? 'selected' : ''}>↑ OUT</option></select>`)}
-        ${fld('Partner', `<input id="e-partner" value="${r.partner || ''}" style="${inputS}"/>`)}
+        ${fld('Partner', `<input id="e-partner" value="${escH(r.partner)}" style="${inputS}"/>`)}
         ${fld('Amount (AED)', `<input id="e-amount" type="number" step="0.01" value="${r.amountAED || ''}" style="${inputS}"/>`)}
         ${fld('Transfer Date', `<input id="e-tdate" type="date" value="${r.transferDate || ''}" style="${inputS}"/>`)}
         ${fld('Exchange Date', `<input id="e-edate" type="date" value="${r.exchangeDate || ''}" style="${inputS}"/>`)}
-        ${fld('Exchange Rate', `<input id="e-rate" type="number" step="0.01" value="${r.exchRate || ''}" style="${inputS}"/>`)}
+        ${fld('Exchange Rate', `<input id="e-rate" type="number" step="0.0001" value="${r.exchRate || ''}" style="${inputS}"/>`)}
         ${fld('ZMW', `<input id="e-zmw" type="number" step="0.01" value="${r.zmwEquiv || ''}" style="${inputS}"/>`)}
       </div>
-      <div style="margin-top:14px;">${fld('Notes', `<input id="e-notes" value="${r.notes || ''}" style="${inputS}"/>`)}</div>
-      ${r.type === 'out' ? `<div style="margin-top:14px;padding:12px;background:var(--surface2);border-radius:8px;font-size:10px;color:var(--muted);">🔗 ${db.expenses.filter(e => e.linkedCfId === r.id).length} expense(s) linked to this record (K ${fmtI(getLinkedTotal(db, r.id))} of K ${fmtI(r.zmwEquiv)})</div>` : ''}
+      <div style="margin-top:14px;">${fld('Notes', `<input id="e-notes" value="${escH(r.notes)}" style="${inputS}"/>`)}</div>
+      ${r.type === 'out' ? `<div style="margin-top:14px;padding:12px;background:var(--surface2);border-radius:8px;font-size:10px;color:var(--muted);">🔗 ${expensesForCF(r.id).length} expense(s) linked to this record (K ${fmtI(getLinkedTotal(db, r.id))} of K ${fmtI(r.zmwEquiv)})</div>` : ''}
       <button onclick="updateCF(${id})" style="margin-top:18px;width:100%;padding:12px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;">Save Changes</button>
     </div>
   </div>`}
@@ -2216,7 +2232,7 @@
         return allOuts.map(c => {
           const rem = getRemaining(db, c.id);
           if (c.id === selectedId || rem > 0) {
-            return `<option value="${c.id}" ${selectedId === c.id ? 'selected' : ''}>#${c.sn} - ${(c.notes || '').slice(0, 30)} | K ${fmtI(c.zmwEquiv)} (Rem: K ${fmtI(rem)})</option>`;
+            return `<option value="${c.id}" ${selectedId === c.id ? 'selected' : ''}>${cfOptLabel(c)} | K ${fmtI(c.zmwEquiv)} (Rem: K ${fmtI(rem)})</option>`;
           }
           return '';
         }).join('');
@@ -2231,9 +2247,9 @@
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
         ${fld('Date', `<input id="ee-date" type="date" value="${r.date || ''}" style="${inputS}"/>`)}
         ${fld('Amount (ZMW)', `<input id="ee-amount" type="number" step="0.01" value="${r.amount || ''}" oninput="checkEditExpBudget()" style="${inputS}"/>`)}
-        ${fld('Paid To', `<input id="ee-to" value="${r.paidTo || ''}" style="${inputS}"/>`)}
+        ${fld('Paid To', `<input id="ee-to" value="${escH(r.paidTo)}" style="${inputS}"/>`)}
       </div>
-      <div style="margin-top:14px;">${fld('Purpose', `<input id="ee-purpose" value="${r.purpose || ''}" style="${inputS}"/>`)}</div>
+      <div style="margin-top:14px;">${fld('Purpose', `<input id="ee-purpose" value="${escH(r.purpose)}" style="${inputS}"/>`)}</div>
       <div style="margin-top:14px;">${fld('Category', `<select id="ee-cat" onchange="if(this.value==='__custom'){document.getElementById('ee-cat-custom').style.display='block'}else{document.getElementById('ee-cat-custom').style.display='none'}" style="${inputS}">
           <option value="">— Select category —</option>
           ${categoryOptions(r.category)}
@@ -2316,6 +2332,7 @@
         else effectiveBalance -= (r.amountAED || 0); // If they are changing an IN to an OUT
 
         if (newAmount > effectiveBalance) {
+          btnReset(btn);
           alert(`Update Blocked: Modifying this expense to AED ${fmt(newAmount)} exceeds the available balance of AED ${fmt(effectiveBalance)}.`);
           return;
         }
@@ -2326,7 +2343,8 @@
       r.exchangeDate = document.getElementById('e-edate').value; r.exchRate = parseFloat(document.getElementById('e-rate').value) || 0;
       r.zmwEquiv = parseFloat(document.getElementById('e-zmw').value) || 0; r.notes = document.getElementById('e-notes').value;
       if (r.exchRate > 0 && r.zmwEquiv === 0 && r.amountAED > 0) r.zmwEquiv = parseFloat((r.amountAED * r.exchRate).toFixed(2));
-      await updateCashflowDB(id, r); await loadFromCloud(); btnReset(btn); toast('✓ Updated'); render()
+      try { await updateCashflowDB(id, r) } catch (e) { btnReset(btn); toast('Could not save: ' + ((e && e.message) || 'unknown error'), true); return }
+      await loadFromCloud(); btnReset(btn); toast('✓ Updated'); render()
     }
 
     async function updateExp(id) {
@@ -2348,12 +2366,13 @@
       if (linkedCfId2 && linkedCfId2 !== linkedCfId) linkedCfIds.push(linkedCfId2);
       r.linkedCfId = linkedCfId;
       r.linkedCfIds = linkedCfIds.length ? linkedCfIds : null;
-      await updateExpenseDB(id, r); await loadFromCloud(); btnReset(btn); toast('✓ Updated'); render()
+      try { await updateExpenseDB(id, r) } catch (e) { btnReset(btn); toast('Could not save: ' + ((e && e.message) || 'unknown error'), true); return }
+      await loadFromCloud(); btnReset(btn); toast('✓ Updated'); render()
     }
 
     function closeModal(e) { if (e.target.classList.contains('modal-overlay')) closeM() }
     function closeM() { document.getElementById('modal-root').innerHTML = '' }
-    function toast(m) { const t = document.createElement('div'); t.textContent = m; t.style.cssText = 'position:fixed;bottom:20px;right:20px;background:#10b981;color:#fff;padding:10px 22px;border-radius:8px;font-size:12px;font-weight:600;z-index:9999;animation:slideIn 0.3s;box-shadow:0 6px 20px rgba(16,185,129,0.3);'; document.body.appendChild(t); setTimeout(() => t.remove(), 2500) }
+    function toast(m, isErr) { const t = document.createElement('div'); t.textContent = m; t.style.cssText = 'position:fixed;bottom:20px;right:20px;background:' + (isErr ? '#dc2626' : '#10b981') + ';color:#fff;padding:10px 22px;border-radius:8px;font-size:12px;font-weight:600;z-index:9999;animation:slideIn 0.3s;box-shadow:0 6px 20px rgba(16,185,129,0.3);'; document.body.appendChild(t); setTimeout(() => t.remove(), 2500) }
 
     // Premium confirm modal (replaces native confirm)
     function confirmModal(title, msg, icon, btnLabel, btnClass){
@@ -2620,11 +2639,12 @@
       if(pdfSections.cfOut){
         const rows=a.filteredCF.filter(r=>r.type==='out').slice().sort((x,y)=>(x.sn||0)-(y.sn||0)).map(r=>{
           const used=getLinkedTotal(db,r.id),zmw=r.zmwEquiv||0;
-          return [r.sn||'',toDate(r.exchangeDate),r.amountAED||0,r.exchRate||null,zmw,used,zmw-used,r.notes||''];
+          return [r.sn||'',toDate(r.exchangeDate),cfRef(r),r.amountAED||0,r.exchRate||null,zmw,used,zmw-used,cfNote(r)];
         });
         dataSheet('Cash Out','Cash Flow  |  Funds Sent and Budget Utilization',[
           {h:'SN',w:7,align:'center',fmt:FMT.int},
           {h:'Date',w:15,fmt:FMT.date,align:'center'},
+          {h:'Receipt Ref',w:19,align:'center'},
           {h:'Amount (AED)',w:16,fmt:FMT.aed,align:'right',total:true},
           {h:'Rate',w:10,fmt:FMT.rate,align:'right'},
           {h:'Budget (ZMW)',w:16,fmt:FMT.zmw,align:'right',total:true},
@@ -2640,7 +2660,8 @@
         const rows=sorted.map((r,i)=>{
           const ids=r.linkedCfIds&&r.linkedCfIds.length?r.linkedCfIds:(r.linkedCfId?[r.linkedCfId]:[]);
           const links=ids.map(id=>{const c=db.cashflow.find(x=>x.id===id);return c?'#'+c.sn:''}).filter(Boolean).join(', ');
-          return [i+1,toDate(r.date),r.paidTo||'',r.category||'',r.purpose||'',r.amount||0,links||'Unlinked'];
+          const refs=ids.map(id=>{const c=db.cashflow.find(x=>x.id===id);return c?cfRef(c):''}).filter(Boolean).join(', ');
+          return [i+1,toDate(r.date),r.paidTo||'',r.category||'',r.purpose||'',r.amount||0,links||'Unlinked',refs];
         });
         dataSheet('Expenses','Expenses  |  Detailed Register',[
           {h:'#',w:7,align:'center',fmt:FMT.int},
@@ -2649,7 +2670,8 @@
           {h:'Category',w:24},
           {h:'Purpose',w:70,wrap:true},
           {h:'Amount (ZMW)',w:17,fmt:FMT.zmw,align:'right',total:true},
-          {h:'Linked Cash Out',w:16,align:'center'}
+          {h:'Linked Cash Out',w:16,align:'center'},
+          {h:'Receipt Ref',w:19,align:'center'}
         ],rows);
       }
 
