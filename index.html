@@ -415,6 +415,9 @@
       if (filters.to) { cf = cf.filter(r => (r.exchangeDate || r.transferDate) <= filters.to); exp = exp.filter(r => r.date <= filters.to) }
       if (filters.person) { exp = exp.filter(r => r.paidTo === filters.person) }
       if (filters.type && filters.type !== 'all') { cf = cf.filter(r => r.type === filters.type) }
+      let inc = (db.income || []);
+      if (filters.from) inc = inc.filter(r => r.date >= filters.from);
+      if (filters.to) inc = inc.filter(r => r.date <= filters.to);
 
       const totalIn = cf.filter(r => r.type === 'in').reduce((s, r) => s + (r.amountAED || 0), 0);
       const totalOut = cf.filter(r => r.type === 'out').reduce((s, r) => s + (r.amountAED || 0), 0);
@@ -437,7 +440,7 @@
 
       const inCount = cf.filter(r => r.type === 'in').length;
       const outCount = cf.filter(r => r.type === 'out').length;
-      return { totalIn, totalOut, balance, totalZMW, totalExp, byPerson, dateMap, avgRate, cats, txCount: cf.length, inCount, outCount, expCount: exp.length, filteredCF: cf, filteredExp: exp, linkedExp, unlinkedExp, overBudget };
+      return { totalIn, totalOut, balance, totalZMW, totalExp, byPerson, dateMap, avgRate, cats, txCount: cf.length, inCount, outCount, expCount: exp.length, filteredCF: cf, filteredExp: exp, filteredInc: inc, linkedExp, unlinkedExp, overBudget };
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -504,7 +507,7 @@
       return Object.values(map).sort((a, b) => b.total - a.total);
     }
     function openCF(id) {
-      tab = 'cashflow'; render();
+      tab = 'cashflow'; cashDates.from = cashDates.to = ''; render();
       setTimeout(() => {
         const row = document.getElementById('cfd-' + id); if (!row) return;
         row.style.display = 'table-row';
@@ -784,8 +787,9 @@
       });
       const invRows = sortedCopy(Object.values(invMap), g => g[investorSort.key], investorSort.dir);
       const totalIn = inBase.reduce((s, r) => s + (r.amountAED || 0), 0);
-      const outTotal = outBase.reduce((s, r) => s + (r.amountAED || 0), 0), outFee = outBase.reduce((s, r) => s + cfFeeAed(r), 0);
-      const outRows = sortedCopy(outBase, r => cfVal(r,'out',cashflowSort.out.key), cashflowSort.out.dir);
+      const outShown = outBase.filter(r => inDates(cashDates, r.exchangeDate));
+      const outTotal = outShown.reduce((s, r) => s + (r.amountAED || 0), 0), outFee = outShown.reduce((s, r) => s + cfFeeAed(r), 0);
+      const outRows = sortedCopy(outShown, r => cfVal(r,'out',cashflowSort.out.key), cashflowSort.out.dir);
       const thS = 'padding:10px 12px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
       return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
@@ -815,9 +819,12 @@
       </div>
     </div>`: ''}
 
-    ${outRows.length ? `<div>
-      <div style="font-size:12px;font-weight:700;color:var(--red);margin-bottom:8px;display:flex;align-items:center;gap:6px;"><span class="badge badge-out">↑ OUT</span> Expenditures (AED ${fmt(outTotal)}${outFee > 0 ? ` · incl. AED ${fmt(outFee)} transaction fees` : ''})</div>
-      ${monthlyCashOutHtml(outBase)}
+    ${outBase.length ? `<div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <div style="font-size:12px;font-weight:700;color:var(--red);display:flex;align-items:center;gap:6px;"><span class="badge badge-out">↑ OUT</span> Expenditures (AED ${fmt(outTotal)}${outFee > 0 ? ` · incl. AED ${fmt(outFee)} transaction fees` : ''})</div>
+        ${dateFilterHtml('cash', outShown.length, outBase.length)}
+      </div>
+      ${!outRows.length ? `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:28px;text-align:center;font-size:12px;color:var(--muted);">No expenditures in this date range.</div>` : `${monthlyCashOutHtml(outShown)}
       <div class="tbl-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
         <div class="tbl-scroll">
         <table style="width:100%;min-width:920px;font-size:11px;">
@@ -828,13 +835,12 @@
         const used = getLinkedTotal(db, r.id);
         const over = used > (r.zmwEquiv || 0) && (r.zmwEquiv || 0) > 0;
         const linked = expensesForCF(r.id);
-        const feeK = cfFeeZmw(r);
         return `<tr onclick="toggleDtl('cfd-${r.id}',this)" title="Click to see linked expenses" style="border-bottom:1px solid var(--border);cursor:pointer;${i % 2 ? 'background:var(--surface2);' : ''}">
             <td style="padding:9px 12px;color:var(--muted);white-space:nowrap;"><span class="chev" style="display:inline-block;width:12px;color:var(--accent);">▸</span>${r.sn || r.id}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;">${fmt(r.amountAED)}</td>
             <td style="padding:9px 12px;text-align:center;color:var(--muted);font-size:11px;white-space:nowrap;">${r.exchangeDate || '—'}</td>
             <td style="padding:9px 12px;text-align:center;color:var(--purple);font-weight:600;">${r.exchRate || '—'}</td>
-            <td style="padding:9px 12px;text-align:right;font-weight:700;color:var(--orange);">${r.zmwEquiv ? fmtI(r.zmwEquiv) : '—'}${feeK > 0 ? `<div style="font-weight:400;font-size:10px;color:var(--muted);white-space:nowrap;">incl. K ${fmtI(feeK)} fee</div>` : ''}</td>
+            <td style="padding:9px 12px;text-align:right;font-weight:700;color:var(--orange);">${r.zmwEquiv ? fmtI(r.zmwEquiv) : '—'}</td>
             <td style="padding:9px 12px;text-align:right;font-weight:700;color:${over ? 'var(--red)' : 'var(--accent)'};">${fmtI(used)}${over ? ' ⚠' : ''}</td>
             <td style="padding:9px 12px;white-space:nowrap;font-size:11px;">${cfRef(r) ? escH(cfRef(r)) : '<span style="color:var(--muted);">—</span>'}</td>
             <td style="padding:9px 12px;color:var(--muted);font-size:10px;min-width:220px;white-space:normal;word-break:break-word;">${escH(cfNote(r) || '—')}</td>
@@ -845,7 +851,7 @@
           <tr id="cfd-${r.id}" style="display:none;"><td colspan="9" style="padding:0;background:var(--bg);border-bottom:1px solid var(--border);">${cfDetailPanel(r, linked, used)}</td></tr>`}).join('')}</tbody>
         </table>
         </div>
-      </div>
+      </div>`}
     </div>`: ''}
   </div>`}
 
@@ -878,6 +884,17 @@
       const rate = r.exchRate > 0 ? r.exchRate : (r.amountAED > 0 && r.zmwEquiv > 0 ? r.zmwEquiv / r.amountAED : 0);
       return rate > 0 ? Math.round(z / rate * 100) / 100 : 0;
     }
+    // Simple From / To date filter used above the Expenditures and Expenses tables
+    let cashDates = { from: '', to: '' }, expenseDates = { from: '', to: '' };
+    function datesFor(scope) { return scope === 'cash' ? cashDates : expenseDates }
+    function setDates(scope, key, v) { datesFor(scope)[key] = v; render() }
+    function clearDates(scope) { const d = datesFor(scope); d.from = ''; d.to = ''; render() }
+    function inDates(d, date) { if (!d.from && !d.to) return true; if (!date) return false; return (!d.from || date >= d.from) && (!d.to || date <= d.to) }
+    function dateFilterHtml(scope, shown, total) {
+      const d = datesFor(scope), active = !!(d.from || d.to);
+      const inp = (key, label) => `<label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);">${label}<input type="date" value="${escH(d[key])}" ${key === 'from' && d.to ? `max="${escH(d.to)}"` : ''} ${key === 'to' && d.from ? `min="${escH(d.from)}"` : ''} onchange="setDates('${scope}','${key}',this.value)" style="${inputS}width:auto;padding:6px 8px;font-size:12px;"/></label>`;
+      return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">${inp('from', 'From')}${inp('to', 'To')}${active ? `<button onclick="clearDates('${scope}')" style="background:var(--surface2);color:var(--muted);border:1px solid var(--border);padding:6px 12px;border-radius:6px;font-size:11px;font-weight:600;">Clear</button><span style="font-size:11px;color:var(--muted);">Showing ${shown} of ${total}</span>` : ''}</div>`;
+    }
     let cashMonthlyOpen = true;
     function toggleMonthly() { cashMonthlyOpen = !cashMonthlyOpen; render() }
     function monthlyCashOutHtml(outRows) {
@@ -897,12 +914,12 @@
       const th = 'padding:8px 14px;text-align:right;color:var(--muted);font-weight:700;font-size:10px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);white-space:nowrap;';
       const td = 'padding:8px 14px;text-align:right;border-bottom:1px solid var(--border);white-space:nowrap;';
       const dash = '<span style="color:var(--muted);">—</span>';
-      return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:12px;overflow:hidden;">
+      return `<div class="tbl-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-bottom:12px;overflow:hidden;">
         <div onclick="toggleMonthly()" style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;cursor:pointer;">
           <div><span style="font-size:12px;font-weight:700;">Cash out by month</span> <span style="font-size:11px;color:var(--muted);">· expenses and transaction fees</span></div>
           <span style="color:var(--accent);">${cashMonthlyOpen ? '▾' : '▸'}</span>
         </div>
-        ${cashMonthlyOpen ? `<div style="overflow-x:auto;border-top:1px solid var(--border);"><table style="width:100%;font-size:12px;min-width:640px;">
+        ${cashMonthlyOpen ? `<div class="tbl-scroll" style="border-top:1px solid var(--border);"><table style="width:100%;font-size:12px;min-width:640px;">
           <thead><tr style="background:var(--surface2);"><th style="${th}text-align:left;">Month</th><th style="${th}">Transfers</th><th style="${th}">Expenses (AED)</th><th style="${th}">Transaction fees (AED)</th><th style="${th}">Fees (ZMW)</th><th style="${th}">Total charged (AED)</th></tr></thead>
           <tbody>${keys.map(k => { const g = m[k]; return `<tr><td style="${td}text-align:left;font-weight:600;">${label(k)}</td><td style="${td}color:var(--muted);">${g.n}</td><td style="${td}">${fmt((g.total - g.fee) / 100)}</td><td style="${td}">${g.fee > 0 ? fmt(g.fee / 100) : dash}</td><td style="${td}color:var(--muted);">${g.feeZmw > 0 ? fmt(g.feeZmw / 100) : dash}</td><td style="${td}font-weight:700;">${fmt(g.total / 100)}</td></tr>` }).join('')}
           <tr style="background:var(--bg);"><td style="${td}text-align:left;font-weight:800;border-bottom:none;">TOTAL</td><td style="${td}color:var(--muted);font-weight:700;border-bottom:none;">${tot.n}</td><td style="${td}font-weight:800;border-bottom:none;">${fmt(grand - grandFee)}</td><td style="${td}font-weight:800;border-bottom:none;">${fmt(grandFee)}</td><td style="${td}font-weight:700;color:var(--muted);border-bottom:none;">${fmt(grandFeeZmw)}</td><td style="${td}font-weight:900;border-bottom:none;">${fmt(grand)}</td></tr></tbody>
@@ -1112,7 +1129,7 @@
     function gsGo(i) { const it = gsResults[i]; if (!it) return; gsClose(); it.go() }
     function flashRow(el) { if (!el) return; el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }) }
     function openExpense(id) {
-      tab = 'expenses'; render();
+      tab = 'expenses'; expenseDates.from = expenseDates.to = ''; render();
       setTimeout(() => {
         const d = document.getElementById('expd-' + id); if (!d) return;
         d.style.display = 'table-row'; const tr = d.previousElementSibling, ch = tr && tr.querySelector('.chev'); if (ch) ch.textContent = '▾'; flashRow(tr);
@@ -1162,6 +1179,11 @@
     function incomeStatus(r) { const a = r.amount || 0, c = r.received || 0; return c >= a - 0.005 ? 'Paid' : c > 0.005 ? 'Part paid' : 'Unpaid' }
     function incomeBalance(r) { return Math.max(0, (r.amount || 0) - (r.received || 0)) }
     function incomeSeasonOf(r) { return r.season || incomeSeason(r.date) }
+    function incomeGroups(rows) {
+      const grp = {};
+      rows.forEach(r => { const u = r.qty > 0 ? r.unit : ''; const k = categoryKey(r.item) + '|' + u; const x = grp[k] || (grp[k] = { item: r.item, unit: u, qty: 0, amount: 0, n: 0 }); x.qty += r.qty || 0; x.amount += r.amount; x.n++ });
+      return Object.values(grp).sort((a, b) => b.amount - a.amount);
+    }
     function incomeFiltered() {
       const f = incomeFilter;
       return (db.income || []).filter(r => (f.season === 'all' || incomeSeasonOf(r) === f.season) && (f.item === 'all' || categoryKey(r.item) === categoryKey(f.item)) && (f.status === 'all' || incomeStatus(r) === f.status));
@@ -1216,7 +1238,7 @@
       const card = 'background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;';
       if (!incomeState.ready) return `<div style="padding:24px;max-width:860px;margin:0 auto;"><div style="font-size:20px;font-weight:700;margin-bottom:14px;">Income</div><div style="${card}font-size:12px;color:var(--muted);">Income could not be loaded${incomeState.error ? ': ' + escH(incomeState.error) : ''}. <button onclick="incomeReload()" style="margin-left:8px;background:var(--surface2);color:var(--text);border:1px solid var(--border);padding:6px 14px;border-radius:6px;font-size:11px;font-weight:600;">Try again</button></div></div>`;
       const all = db.income || [], rows = incomeFiltered();
-      const add = isAdmin() ? `<button onclick="incomeForm()" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:11px;font-weight:700;">+ Record sale</button>` : '';
+      const add = isAdmin() ? `<button onclick="go('add');setTimeout(()=>togForm('inc'),50)" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:11px;font-weight:700;">+ Add Income</button>` : '';
       if (!all.length) return `<div style="padding:24px;max-width:860px;margin:0 auto;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;"><div style="font-size:20px;font-weight:700;">Income</div>${add}</div><div style="${card}text-align:center;padding:40px 20px;"><div style="font-size:14px;font-weight:700;margin-bottom:6px;">No income recorded yet</div><div style="font-size:12px;color:var(--muted);line-height:1.7;">Record crop sales and other farm income here. You will see what each crop earned, what buyers still owe, and how much of your costs the income has recovered.</div></div></div>`;
       const sum = (a, f) => a.reduce((s, r) => s + f(r), 0);
       const total = sum(rows, r => r.amount), got = sum(rows, r => Math.min(r.received, r.amount)), owed = sum(rows, incomeBalance);
@@ -1284,18 +1306,15 @@
   </div>`;
     }
 
-    // Add / edit form
-    function incomeForm(id) {
-      const r = id ? (db.income || []).find(x => x.id === id) : null;
+    // Income fields: shared by the Add tab (new entry) and the edit modal
+    function incomeFieldsHtml(r) {
       const today = new Date().toISOString().slice(0, 10);
       const v = r || { date: today, type: 'Crop sale', item: '', buyer: '', qty: '', unit: 'kg', price: '', amount: '', received: 0, ref: '', season: '', notes: '' };
       const st = r ? incomeStatus(r) : 'Paid';
       const stLabel = { 'Paid': 'Paid in full', 'Part paid': 'Part paid', 'Unpaid': 'Not yet paid' }[st];
       const buyers = [...new Set((db.income || []).map(x => x.buyer).filter(Boolean))].sort();
       const val = x => escH(x === 0 || x ? x : '');
-      document.getElementById('modal-root').innerHTML = `<div class="modal-overlay" onclick="closeModal(event)"><div class="modal-box" onclick="event.stopPropagation()">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;"><div style="font-size:15px;font-weight:800;">${r ? 'Edit income' : 'Record a sale'}</div><button onclick="closeM()" style="background:none;border:none;font-size:20px;color:var(--muted);">✕</button></div>
-      <datalist id="inc-items">${[...INCOME_CROPS, ...INCOME_OTHER].map(x => `<option value="${escH(x)}">`).join('')}</datalist>
+      return `<datalist id="inc-items">${[...INCOME_CROPS, ...INCOME_OTHER].map(x => `<option value="${escH(x)}">`).join('')}</datalist>
       <datalist id="inc-buyers">${buyers.map(x => `<option value="${escH(x)}">`).join('')}</datalist>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
         ${fld('Sale date', `<input id="inc-date" type="date" value="${val(v.date)}" style="${inputS}"/>`)}
@@ -1312,8 +1331,16 @@
         ${fld('Season', `<input id="inc-season" value="${val(v.season)}" placeholder="Auto from the date, e.g. 2026/27" style="${inputS}"/>`)}
       </div>
       <div style="margin-top:14px;">${fld('Notes', `<input id="inc-notes" value="${val(v.notes)}" placeholder="Grade, delivery, anything worth remembering" style="${inputS}"/>`)}</div>
-      <div id="inc-warn"></div>
-      <button onclick="saveIncome(${r ? r.id : 'null'})" style="margin-top:18px;width:100%;padding:12px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;">${r ? 'Save changes' : 'Save income'}</button>
+      <div id="inc-warn"></div>`;
+    }
+    // Edit an existing entry in a modal. New entries are added from the Add tab.
+    function incomeForm(id) {
+      const r = id ? (db.income || []).find(x => x.id === id) : null;
+      if (!r) { go('add'); setTimeout(() => togForm('inc'), 50); return }
+      document.getElementById('modal-root').innerHTML = `<div class="modal-overlay" onclick="closeModal(event)"><div class="modal-box" onclick="event.stopPropagation()">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;"><div style="font-size:15px;font-weight:800;">Edit income</div><button onclick="closeM()" style="background:none;border:none;font-size:20px;color:var(--muted);">✕</button></div>
+      ${incomeFieldsHtml(r)}
+      <button onclick="saveIncome(${r.id})" style="margin-top:18px;width:100%;padding:12px;background:var(--accent);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;">Save changes</button>
     </div></div>`;
     }
     function incomeCalc() {
@@ -1336,7 +1363,7 @@
       const payload = { sale_date: date, income_type: g('inc-type').value, item, buyer: g('inc-buyer').value.trim() || null, quantity: qty > 0 ? qty : null, unit: qty > 0 ? g('inc-unit').value : null, unit_price: price > 0 ? price : null, amount: r2(amount), received: r2(received), reference: g('inc-ref').value.trim() || null, season: g('inc-season').value.trim() || incomeSeason(date), notes: g('inc-notes').value.trim() || null };
       try {
         if (id) await updateIncomeDB(id, payload); else await addIncomeDB(payload);
-        await loadFromCloud(); btnReset(btn); closeM(); toast('✓ Income saved'); render();
+        await loadFromCloud(); btnReset(btn); closeM(); toast('✓ Income saved'); if (tab === 'add') tab = 'income'; render();
       } catch (e) { btnReset(btn); g('inc-warn').innerHTML = `<div class="warn-box">Could not save: ${escH((e && e.message) || e)}</div>` }
     }
 
@@ -1539,6 +1566,7 @@
     function expensesView() {
       const baseRows = db.expenses;
       const rowNo = new Map(baseRows.map((r,i)=>[r.id,i+1]));
+      const shownRows = baseRows.filter(r => inDates(expenseDates, r.date));
       const expVal = (r,key) => {
         if(key==='rowNo') return rowNo.get(r.id)||r.id||0;
         if(key==='linked') {
@@ -1549,16 +1577,17 @@
         }
         return r[key];
       };
-      const rows = sortedCopy(baseRows, r=>expVal(r,expenseSort.key), expenseSort.dir);
-      const total = baseRows.reduce((s, r) => s + r.amount, 0);
-      const persons = [...new Set(baseRows.map(r => r.paidTo))];
+      const rows = sortedCopy(shownRows, r=>expVal(r,expenseSort.key), expenseSort.dir);
+      const total = shownRows.reduce((s, r) => s + r.amount, 0);
+      const persons = [...new Set(shownRows.map(r => r.paidTo))];
       const thS = 'padding:10px 14px;text-align:left;color:var(--muted);font-weight:700;font-size:9px;text-transform:uppercase;letter-spacing:0.4px;border-bottom:1px solid var(--border);';
       const pCol = { Arthur: '#3b82f6', Tapison: '#10b981', Saidou: '#f59e0b', Steve: '#8b5cf6' };
       return `<div style="padding:24px;max-width:1200px;margin:0 auto;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-      <div><div style="font-size:16px;font-weight:800;">Expense Records</div><div style="font-size:11px;color:var(--muted);">${baseRows.length} disbursements · Total: <strong style="color:var(--accent);">K ${fmtI(total)}</strong></div></div>
+      <div><div style="font-size:16px;font-weight:800;">Expense Records</div><div style="font-size:11px;color:var(--muted);">${shownRows.length === baseRows.length ? baseRows.length : shownRows.length + ' of ' + baseRows.length} disbursements · Total: <strong style="color:var(--accent);">K ${fmtI(total)}</strong></div></div>
       ${isAdmin()?`<button onclick="tab='add';render();setTimeout(()=>togForm('exp'),50)" style="background:var(--accent);color:#fff;border:none;padding:9px 18px;border-radius:8px;font-size:11px;font-weight:700;">+ Add Expense</button>`:''}
     </div>
+    <div style="margin-bottom:12px;">${dateFilterHtml('expense', shownRows.length, baseRows.length)}</div>
     <div class="tbl-card" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;">
       <div class="tbl-scroll">
       <table style="width:100%;min-width:700px;font-size:11px;">
@@ -1594,7 +1623,8 @@
           </td>
         </tr>
         <tr id="expd-${r.id}" style="display:none;"><td colspan="7" style="padding:0;background:var(--bg);border-bottom:1px solid var(--border);">${expDetailPanel(r)}</td></tr>`}).join('')}
-        <tr style="background:var(--bg);"><td colspan="2" style="padding:11px 14px;font-weight:800;">TOTAL</td><td style="padding:11px 14px;text-align:right;font-weight:900;color:var(--orange);font-size:13px;">K ${fmtI(total)}</td><td colspan="4" style="padding:11px 14px;color:var(--muted);font-size:10px;">${baseRows.length} payments · ${persons.length} recipients</td></tr>
+        ${!rows.length ? '<tr><td colspan="7" style="padding:26px;text-align:center;color:var(--muted);font-size:12px;">No expenses in this date range.</td></tr>' : ''}
+        <tr style="background:var(--bg);"><td colspan="2" style="padding:11px 14px;font-weight:800;">TOTAL</td><td style="padding:11px 14px;text-align:right;font-weight:900;color:var(--orange);font-size:13px;">K ${fmtI(total)}</td><td colspan="4" style="padding:11px 14px;color:var(--muted);font-size:10px;">${shownRows.length} payments · ${persons.length} recipients</td></tr>
         </tbody>
       </table>
       </div>
@@ -1661,10 +1691,11 @@
       const cfOuts = getCfOutOptions();
       return `<div style="padding:24px;max-width:680px;margin:0 auto;">
     <div style="font-size:16px;font-weight:800;margin-bottom:6px;">Add New Record</div>
-    <div style="font-size:11px;color:var(--muted);margin-bottom:20px;">Choose record type. Expenses can be linked to cashflow-out records for budget tracking.</div>
+    <div style="font-size:11px;color:var(--muted);margin-bottom:20px;">Choose record type: cash flow, an expense, or income from crop sales. Expenses can be linked to cashflow-out records for budget tracking.</div>
     <div style="display:flex;gap:8px;margin-bottom:20px;">
       <button id="btn-cf" onclick="togForm('cf')" style="flex:1;padding:11px;border:2px solid var(--accent);background:var(--accentDk);color:var(--accent);border-radius:8px;font-size:12px;font-weight:700;">💰 Cash Flow</button>
       <button id="btn-exp" onclick="togForm('exp')" style="flex:1;padding:11px;border:2px solid var(--border);background:var(--surface);color:var(--muted);border-radius:8px;font-size:12px;font-weight:700;">📋 Expense Only</button>
+      <button id="btn-inc" onclick="togForm('inc')" style="flex:1;padding:11px;border:2px solid var(--border);background:var(--surface);color:var(--muted);border-radius:8px;font-size:12px;font-weight:700;">🌾 Income</button>
     </div>
     <!-- CASHFLOW FORM -->
     <div id="form-cf" style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:22px;">
@@ -1741,17 +1772,21 @@
       <div id="exp-budget-warn" style="display:none;"></div>
       <button onclick="saveExp()" style="margin-top:18px;width:100%;padding:13px;background:linear-gradient(135deg,#f59e0b,#d97706);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;">Save Expense</button>
     </div>
+
+    <!-- INCOME FORM -->
+    <div id="form-inc" style="display:none;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:22px;">
+      ${incomeState.missing ? `<div style="font-size:12px;color:var(--muted);line-height:1.7;">The income portal needs a one-time database setup before you can record income. <a onclick="go('income')" style="color:var(--accent);cursor:pointer;font-weight:600;">Open Income to finish it</a>.</div>`
+        : !incomeState.ready ? `<div style="font-size:12px;color:var(--muted);line-height:1.7;">Income could not be loaded${incomeState.error ? ': ' + escH(incomeState.error) : ''}. <a onclick="go('income')" style="color:var(--accent);cursor:pointer;font-weight:600;">Open Income to try again</a>.</div>`
+        : `${incomeFieldsHtml(null)}<button onclick="saveIncome(null)" style="margin-top:18px;width:100%;padding:13px;background:linear-gradient(135deg,var(--accent),#059669);color:#fff;border:none;border-radius:8px;font-size:13px;font-weight:700;">🌾 Save Income</button>`}
+    </div>
   </div>`}
 
     function togForm(t) {
-      document.getElementById('form-cf').style.display = t === 'cf' ? 'block' : 'none';
-      document.getElementById('form-exp').style.display = t === 'exp' ? 'block' : 'none';
-      document.getElementById('btn-cf').style.borderColor = t === 'cf' ? 'var(--accent)' : 'var(--border)';
-      document.getElementById('btn-cf').style.background = t === 'cf' ? 'var(--accentDk)' : 'var(--surface)';
-      document.getElementById('btn-cf').style.color = t === 'cf' ? 'var(--accent)' : 'var(--muted)';
-      document.getElementById('btn-exp').style.borderColor = t === 'exp' ? 'var(--orange)' : 'var(--border)';
-      document.getElementById('btn-exp').style.background = t === 'exp' ? '#78350f30' : 'var(--surface)';
-      document.getElementById('btn-exp').style.color = t === 'exp' ? 'var(--orange)' : 'var(--muted)';
+      const set = (id, on, color, bg) => { const el = document.getElementById(id); if (!el) return; el.style.borderColor = on ? color : 'var(--border)'; el.style.background = on ? bg : 'var(--surface)'; el.style.color = on ? color : 'var(--muted)' };
+      ['cf', 'exp', 'inc'].forEach(k => { const f = document.getElementById('form-' + k); if (f) f.style.display = t === k ? 'block' : 'none' });
+      set('btn-cf', t === 'cf', 'var(--accent)', 'var(--accentDk)');
+      set('btn-exp', t === 'exp', 'var(--orange)', '#78350f30');
+      set('btn-inc', t === 'inc', 'var(--accent)', 'var(--accentDk)');
     }
     function togCFFields() {
       const isIn = document.getElementById('cf-type').value === 'in';
@@ -2276,7 +2311,7 @@
     // ═══════════════════════════════════════════════════════════════════════
     // REPORTS VIEW
     // ═══════════════════════════════════════════════════════════════════════
-    let pdfSections = { summary: true, cfIn: true, cfOut: true, expenses: true };
+    let pdfSections = { summary: true, cfIn: true, cfOut: true, expenses: true, income: true };
 
     function reportsView() {
       const persons = [...new Set(db.expenses.map(r => r.paidTo))].sort();
@@ -2300,11 +2335,12 @@
     </div>
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:16px;">
       <div style="font-size:12px;font-weight:700;margin-bottom:12px;">📑 Select Report Sections (PDF and Excel)</div>
-      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;">
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;">
         ${sectionCheck('summary', 'Executive Summary', '📋')}
         ${sectionCheck('cfIn', 'Cash Flow — IN', '💰')}
         ${sectionCheck('cfOut', 'Cash Flow — OUT', '📤')}
         ${sectionCheck('expenses', 'Expenses', '📋')}
+        ${incomeState.ready ? sectionCheck('income', 'Income', '🌾') : ''}
       </div>
     </div>
     ${renderFilteredPreview()}
@@ -2329,7 +2365,7 @@
       <div style="text-align:center;padding:12px;background:var(--surface2);border-radius:8px;"><div style="font-size:10px;color:var(--muted);text-transform:uppercase;">Balance</div><div style="font-size:16px;font-weight:800;color:${a.balance >= 0 ? 'var(--accent)' : 'var(--red)'};margin-top:4px;">AED ${fmt(a.balance)}</div></div>
       <div style="text-align:center;padding:12px;background:var(--surface2);border-radius:8px;"><div style="font-size:10px;color:var(--muted);text-transform:uppercase;">Expenses</div><div style="font-size:16px;font-weight:800;color:var(--orange);margin-top:4px;">K ${fmtI(a.totalExp)}</div></div>
     </div>
-    <div style="font-size:11px;color:var(--muted);">${a.txCount} cashflow · ${a.expCount} expenses (${a.linkedExp.length} linked, ${a.unlinkedExp.length} unlinked)</div>
+    <div style="font-size:11px;color:var(--muted);">${a.txCount} cashflow · ${a.expCount} expenses (${a.linkedExp.length} linked, ${a.unlinkedExp.length} unlinked)${incomeState.ready ? ` · ${a.filteredInc.length} income entries (K ${fmtI(a.filteredInc.reduce((s, r) => s + r.amount, 0))})` : ''}</div>
   </div>`}
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -2337,8 +2373,10 @@
     // ═══════════════════════════════════════════════════════════════════════
     async function generateExcel(){
       if(typeof ExcelJS==='undefined'){toast('Excel library failed to load. Check your connection and retry.');return}
-      if(!pdfSections.summary&&!pdfSections.cfIn&&!pdfSections.cfOut&&!pdfSections.expenses){toast('Select at least one section');return}
+      if(!pdfSections.summary&&!pdfSections.cfIn&&!pdfSections.cfOut&&!pdfSections.expenses&&!(pdfSections.income&&incomeState.ready)){toast('Select at least one section');return}
       const a=analytics(db,filters);
+      const wantInc=!!(pdfSections.income&&incomeState.ready);
+      const incRows=a.filteredInc||[],incSales=incRows.reduce((s,r)=>s+r.amount,0),incGot=incRows.reduce((s,r)=>s+Math.min(r.received,r.amount),0),incOwed=incRows.reduce((s,r)=>s+incomeBalance(r),0);
       const wb=new ExcelJS.Workbook();
       wb.creator='Crops Farming Cashflow';wb.title='Crops Farming Cashflow Report';wb.created=new Date();
 
@@ -2443,6 +2481,12 @@
         line('Average Exchange Rate (AED to ZMW)',a.avgRate,FMT.rate);
         line('Cash Flow Records',a.txCount,FMT.int);
         line('Expenses Linked to Cash Out',a.linkedExp.length+' of '+a.expCount);
+        if(wantInc&&incRows.length){
+          line('Total Income (ZMW)',incSales,FMT.zmw);
+          line('Income Received (ZMW)',incGot,FMT.zmw);
+          line('Income Outstanding (ZMW)',incOwed,FMT.zmw);
+          line('Net Result: Income less Expenses (ZMW)',incSales-a.totalExp,FMT.signed,true);
+        }
         r++;
         // Category breakdown
         const cats={};
@@ -2462,6 +2506,25 @@
         if(list.length){
           const row=ws.getRow(r),l=r-1;
           const vals=['Total',{formula:'SUM(B'+f+':B'+l+')',result:tot},{formula:'SUM(C'+f+':C'+l+')',result:tot?1:0},{formula:'SUM(D'+f+':D'+l+')',result:list.reduce((s,x)=>s+x[1].n,0)}],fm=[null,FMT.zmw,FMT.pct,FMT.int];
+          vals.forEach((x,ci)=>{const c=row.getCell(ci+1);c.value=x;if(fm[ci])c.numFmt=fm[ci];c.font={name:FONT,size:10,bold:true,color:{argb:INK}};c.alignment={horizontal:ci?'right':'left'};c.border={top:{style:'thin',color:{argb:BRAND}},bottom:{style:'medium',color:{argb:BRAND}}}});
+          row.height=20;
+        }
+        // Income by item (same layout as the category table)
+        const ig=wantInc?incomeGroups(incRows):[];
+        if(ig.length){
+          r+=2;
+          const ih=ws.getRow(r);
+          ['Income by Item','Revenue (ZMW)','% of Total','Entries'].forEach((h,i)=>{const c=ih.getCell(i+1);c.value=h;c.alignment={horizontal:i===0?'left':'right'}});
+          headerStyle(ih,4);r++;
+          const f2=r;
+          ig.forEach((g,i)=>{
+            const row=ws.getRow(r),label=g.item+(g.unit?' (per '+g.unit+')':'');
+            const vals=[label,g.amount,incSales?g.amount/incSales:0,g.n],fm=[null,FMT.zmw,FMT.pct,FMT.int];
+            vals.forEach((x,ci)=>{const c=row.getCell(ci+1);c.value=x;if(fm[ci])c.numFmt=fm[ci];c.font={name:FONT,size:10,color:{argb:INK}};c.alignment={horizontal:ci?'right':'left'};c.border={bottom:thin(LINE)};if(i%2===1)c.fill={type:'pattern',pattern:'solid',fgColor:{argb:BAND}}});
+            r++;
+          });
+          const row=ws.getRow(r),l2=r-1;
+          const vals=['Total',{formula:'SUM(B'+f2+':B'+l2+')',result:incSales},{formula:'SUM(C'+f2+':C'+l2+')',result:incSales?1:0},{formula:'SUM(D'+f2+':D'+l2+')',result:ig.reduce((s,x)=>s+x.n,0)}],fm=[null,FMT.zmw,FMT.pct,FMT.int];
           vals.forEach((x,ci)=>{const c=row.getCell(ci+1);c.value=x;if(fm[ci])c.numFmt=fm[ci];c.font={name:FONT,size:10,bold:true,color:{argb:INK}};c.alignment={horizontal:ci?'right':'left'};c.border={top:{style:'thin',color:{argb:BRAND}},bottom:{style:'medium',color:{argb:BRAND}}}});
           row.height=20;
         }
@@ -2517,6 +2580,27 @@
         ],rows);
       }
 
+      // ── Income ──
+      if(wantInc){
+        const sorted=incRows.slice().sort((x,y)=>String(x.date).localeCompare(String(y.date))||x.id-y.id);
+        const rows=sorted.map(r=>[toDate(r.date),r.item||'',r.buyer||'',r.qty>0?r.qty:null,r.qty>0?(r.unit||''):'',r.price>0?r.price:null,r.amount||0,Math.min(r.received,r.amount)||0,incomeBalance(r),incomeStatus(r),r.ref||'',incomeSeasonOf(r),r.notes||'']);
+        dataSheet('Income','Income  |  Crop Sales and Other Income',[
+          {h:'Date',w:15,fmt:FMT.date,align:'center'},
+          {h:'Item',w:22},
+          {h:'Buyer',w:24},
+          {h:'Quantity',w:12,fmt:'#,##0.###',align:'right'},
+          {h:'Unit',w:12},
+          {h:'Unit Price (ZMW)',w:16,fmt:FMT.zmw,align:'right'},
+          {h:'Amount (ZMW)',w:17,fmt:FMT.zmw,align:'right',total:true},
+          {h:'Received (ZMW)',w:17,fmt:FMT.zmw,align:'right',total:true},
+          {h:'Balance (ZMW)',w:17,fmt:FMT.zmw,align:'right',total:true},
+          {h:'Status',w:12,align:'center'},
+          {h:'Reference',w:18},
+          {h:'Season',w:10,align:'center'},
+          {h:'Notes',w:40,wrap:true}
+        ],rows);
+      }
+
       try{
         const buf=await wb.xlsx.writeBuffer();
         const blob=new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
@@ -2532,10 +2616,13 @@
     // ═══════════════════════════════════════════════════════════════════════
     function generatePDF(){
       if(!window.jspdf||!window.jspdf.jsPDF){toast('PDF library failed to load. Check your connection and retry.');return}
-      if(!pdfSections.summary&&!pdfSections.cfIn&&!pdfSections.cfOut&&!pdfSections.expenses){toast('Select at least one section');return}
+      if(!pdfSections.summary&&!pdfSections.cfIn&&!pdfSections.cfOut&&!pdfSections.expenses&&!(pdfSections.income&&incomeState.ready)){toast('Select at least one section');return}
       const doc=new window.jspdf.jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
       if(typeof doc.autoTable!=='function'){toast('PDF table plugin failed to load. Check your connection and retry.');return}
       const a=analytics(db,filters);
+      const wantInc=!!(pdfSections.income&&incomeState.ready);
+      const incRows=a.filteredInc||[],incSales=incRows.reduce((s,r)=>s+r.amount,0),incGot=incRows.reduce((s,r)=>s+Math.min(r.received,r.amount),0),incOwed=incRows.reduce((s,r)=>s+incomeBalance(r),0);
+      const TEAL=[15,118,110];
       const PW=doc.internal.pageSize.getWidth(),PH=doc.internal.pageSize.getHeight();
       const ML=10,MR=10,TOP=16,BOT=16,CW=PW-ML-MR;
       const INK=[17,24,39],MUTED=[107,114,128],LINE=[229,231,235],DARK=[19,26,34],GREEN=[16,185,129],GDK=[5,150,105],RED=[220,38,38],AMBER=[217,119,6],BAND=[249,250,251],SOFT=[243,244,246];
@@ -2603,6 +2690,15 @@
         card(ML+(w3+g),w3,'AVG EXCHANGE RATE',a.avgRate.toFixed(2),INK,BAND);
         card(ML+2*(w3+g),w3,'EXPENSES LINKED',a.linkedExp.length+' of '+a.expCount,INK,BAND);
         y+=23;
+        if(wantInc&&incRows.length){
+          ensure(24);
+          const net=incSales-a.totalExp;
+          card(ML,w4,'INCOME (SALES)','K '+fmtI(incSales),GDK,[240,253,244]);
+          card(ML+(w4+g),w4,'RECEIVED','K '+fmtI(incGot),INK,BAND);
+          card(ML+2*(w4+g),w4,'OUTSTANDING','K '+fmtI(incOwed),incOwed>0?AMBER:INK,incOwed>0?[255,247,237]:BAND);
+          card(ML+3*(w4+g),w4,'NET RESULT',(net<0?'-':'')+'K '+fmtI(Math.abs(net)),net<0?RED:GDK,net<0?[254,242,242]:[240,253,244]);
+          y+=23;
+        }
 
         const pt={};a.filteredCF.filter(r=>r.type==='in').forEach(r=>{const p=clean(r.partner)||'Unknown';pt[p]=(pt[p]||0)+r.amountAED});
         const shares=Object.entries(pt).sort((x,z)=>z[1]-x[1]);
@@ -2632,6 +2728,20 @@
             didParseCell:d=>{if(d.section!=='body'&&d.column.index>0)d.cell.styles.halign='right'}
           });
         }
+      }
+
+      // ── Income by item (summary) ──
+      if(pdfSections.summary&&wantInc&&incRows.length){
+        const ig=incomeGroups(incRows);
+        ensure(30);doc.setFont('helvetica','bold');doc.setFontSize(9);doc.setTextColor(...INK);doc.text('Income by Item',ML,y);y+=3;
+        table({
+          head:[['Item','Quantity Sold','Average Price (ZMW)','Revenue (ZMW)','Share']],
+          body:ig.map(g=>[clean(g.item)+(g.unit?' (per '+clean(g.unit)+')':''),g.qty>0?clean(qtyText(g.qty,g.unit)):'-',g.qty>0?fmt(g.amount/g.qty):'-',fmt(g.amount),(incSales?(g.amount/incSales*100).toFixed(1):'0.0')+'%']),
+          foot:[['Total','','',fmt(incSales),'100.0%']],
+          headStyles:{fillColor:SOFT,textColor:INK},
+          columnStyles:{0:{fontStyle:'bold'},1:{halign:'right'},2:{halign:'right'},3:{halign:'right',fontStyle:'bold'},4:{halign:'right',cellWidth:20}},
+          didParseCell:d=>{if(d.section!=='body'&&d.column.index>0)d.cell.styles.halign='right'}
+        });
       }
 
       // ── Cash flow IN ──
@@ -2687,6 +2797,27 @@
             headStyles:{fillColor:DARK},
             columnStyles:{0:{halign:'center',cellWidth:10},1:{halign:'center',cellWidth:22},2:{halign:'right',cellWidth:24,fontStyle:'bold',textColor:GDK},3:{fontStyle:'bold',cellWidth:28},4:{cellWidth:30},5:{cellWidth:'auto',textColor:[85,85,85]}},
             didParseCell:d=>{if(d.section!=='body'){if(d.column.index===0||(d.column.index===1&&d.cell.colSpan===1))d.cell.styles.halign='center';if(d.column.index===2)d.cell.styles.halign='right'}}
+          });
+        }
+      }
+
+      // ── Income ──
+      if(wantInc){
+        const rows=incRows.slice().sort((x,z)=>String(x.date).localeCompare(String(z.date))||x.id-z.id);
+        section('Income: Crop Sales and Other Income',TEAL);
+        if(!rows.length)empty();else{
+          table({
+            head:[['Date','Item','Buyer','Quantity','Amount (ZMW)','Received','Balance','Status']],
+            body:rows.map(r=>[fd(r.date),clean(r.item)+(r.ref?'\nRef '+clean(r.ref):''),clean(r.buyer)||'-',r.qty>0?clean(qtyText(r.qty,r.unit)):'-',fmt(r.amount),fmt(Math.min(r.received,r.amount)),incomeBalance(r)>0.005?fmt(incomeBalance(r)):'-',incomeStatus(r)]),
+            foot:[[{content:'TOTAL INCOME',colSpan:4,styles:{halign:'right'}},fmt(incSales),fmt(incGot),fmt(incOwed),'']],
+            headStyles:{fillColor:TEAL},
+            columnStyles:{0:{halign:'center',cellWidth:22},1:{fontStyle:'bold'},2:{cellWidth:30},3:{halign:'right',cellWidth:22},4:{halign:'right',cellWidth:24,fontStyle:'bold'},5:{halign:'right',cellWidth:21},6:{halign:'right',cellWidth:19},7:{halign:'center',cellWidth:17}},
+            didParseCell:d=>{
+              const i=d.column.index;
+              if(d.section!=='body'){if([4,5,6].includes(i))d.cell.styles.halign='right';if(i===0)d.cell.styles.halign='center';if(i===7)d.cell.styles.halign='center';return}
+              if(i===7){const st=d.cell.raw;d.cell.styles.textColor=st==='Paid'?GDK:st==='Part paid'?AMBER:RED;d.cell.styles.fontStyle='bold'}
+              if(i===6&&d.cell.raw!=='-')d.cell.styles.textColor=AMBER;
+            }
           });
         }
       }
